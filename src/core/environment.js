@@ -27,7 +27,8 @@ export function scanCollectionVariables(collection) {
     }
   };
   walk(collection.item);
-  return variables;
+  // Test data columns ({{body.sku}}) come from the data file, not from the environment.
+  return new Set([...variables].filter(name => name !== 'body' && !/^(path|query|header|body)\./.test(name)));
 }
 
 /** Variables assigned by scripts at runtime (pm.*.set("name", ...)). */
@@ -78,8 +79,8 @@ export async function readEnvironmentValues(filePath) {
  * Runtime variables (captured ids, tokens obtained by the auth request) are left
  * out: an environment value would override the freshly captured one.
  */
-export function buildEnvironment({ apiSpec, collections, defaults = new Map(), existing = new Map(), custom = {} }) {
-  const runtime = new Set();
+export function buildEnvironment({ apiSpec, collections, defaults = new Map(), existing = new Map(), custom = {}, runtimeNames = [] }) {
+  const runtime = new Set(runtimeNames);
   const declared = new Set();
   const referenced = new Set();
   for (const collection of collections) {

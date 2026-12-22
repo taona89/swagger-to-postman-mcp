@@ -7,9 +7,27 @@ import { PROJECT_DIR, BOOKER_SPEC, tempDir } from './helpers.js';
 
 const cli = (args, cwd = PROJECT_DIR) => spawnSync(process.execPath, [path.join(PROJECT_DIR, 'generate.js'), ...args], { cwd, encoding: 'utf8' });
 
-test('CLI generates the suite when invoked by absolute path (any OS)', async () => {
+test('CLI generates one collection with Excel and JSON test data', async () => {
   const out = await tempDir('stp-cli-');
-  const run = cli([BOOKER_SPEC, out, '--data-file', 'csv', '--bdd']);
+  const run = cli([BOOKER_SPEC, out, '--bdd']);
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual((await fs.readdir(out)).sort(), [
+    'Restful_Booker.postman_collection.json',
+    'Restful_Booker_BDD.feature',
+    'Restful_Booker_README.md',
+    'Restful_Booker_TechSpec.md',
+    'Restful_Booker_TestPlan.html',
+    'Restful_Booker_environment.json',
+    'Restful_Booker_test_data.json',
+    'Restful_Booker_test_data.xlsx',
+  ]);
+  assert.match(run.stdout, /7 positive, 42 negative/);
+  assert.match(run.stdout, /7 proven valid, 42 proven faulty, 0 not judged/);
+});
+
+test('CLI generates the split suite when invoked by absolute path (any OS)', async () => {
+  const out = await tempDir('stp-cli-');
+  const run = cli([BOOKER_SPEC, out, '--layout', 'split', '--data-file', 'csv', '--bdd']);
   assert.equal(run.status, 0, run.stderr);
   const files = (await fs.readdir(out)).sort();
   assert.deepEqual(files, [

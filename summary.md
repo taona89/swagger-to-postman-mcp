@@ -8,8 +8,10 @@ exposes them as MCP tools.
 | `list_swagger_files` | no | Specs in `swagger/` |
 | `analyze_openapi` | no | Operations, parameters, auth schemes |
 | `validate_spec` | no | Schema validation |
-| `generate_tests` | yes | Positive + negative collections, environment, data file, docs |
+| `generate_tests` | yes | One data-driven collection, Excel and JSON test data, environment, docs |
 | `verify_collection` | no | Script syntax and risky APIs, variable resolution, coverage |
+| `sync_test_data` | yes | Columns for new variables, data checks |
+| `report_results` | yes | HTML results with contract tests |
 | `generate_bdd` | yes | Gherkin feature files |
 
 ```bash

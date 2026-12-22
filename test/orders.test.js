@@ -18,7 +18,7 @@ const SPEC = path.join(PROJECT_DIR, 'test', 'fixtures', 'orders.yaml');
 
 async function suite(options = {}) {
   const outputDir = await tempDir('stp-orders-');
-  const result = await generateSuite({ specPath: SPEC, outputDir, variables: { token: 't' }, ...options });
+  const result = await generateSuite({ layout: 'split', specPath: SPEC, outputDir, variables: { token: 't' }, ...options });
   const read = async marker => JSON.parse(await fs.readFile(path.join(outputDir, result.files.find(f => f.includes(marker))), 'utf8'));
   return { result, positive: await read('_Positive.'), negative: await read('_Negative.'), environment: await read('_environment.') };
 }
@@ -114,7 +114,7 @@ test('OpenAPI 3.2 documents are accepted and keep their version', async () => {
 
 test('a spec without operations is an error, not an empty suite', async () => {
   const file = await writeJson(path.join(await tempDir(), 'hooks.json'), { openapi: '3.1.0', info: { title: 'H', version: '1' }, webhooks: {} });
-  await assert.rejects(generateSuite({ specPath: file, outputDir: await tempDir() }), /no HTTP operations/);
+  await assert.rejects(generateSuite({ layout: 'split', specPath: file, outputDir: await tempDir() }), /no HTTP operations/);
 });
 
 test('package.json and server.json agree', () => {
