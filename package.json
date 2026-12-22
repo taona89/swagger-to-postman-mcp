@@ -11,6 +11,7 @@
     "start": "node index.js",
     "generate": "node generate.js",
     "test": "node --test --test-concurrency=1 test/*.test.js",
+    "test:allure": "node --test --test-concurrency=1 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./test/allure-reporter.js --test-reporter-destination=stderr test/*.test.js",
     "lint": "eslint .",
     "check": "npm run lint && npm test"
   },
