@@ -24,6 +24,10 @@ Options:
   --row-count <n>         Number of data rows (default: 3)
   --variables <json|path> Values that override the environment (inline JSON or a .json file)
   --response-time <ms>    Response time threshold for performance assertions (default: 5000)
+  --tag <a,b>             Only operations with one of these tags
+  --path </a,/b>          Only operations at or below these paths
+  --method <get,post>     Only these HTTP methods
+  --skip-deprecated       Leave out deprecated operations
   --bdd                   Also generate a Gherkin .feature file
   --no-overwrite          Fail instead of overwriting existing output files
   -h, --help              Show this help
@@ -34,8 +38,8 @@ Examples:
   node generate.js ./specs/api.yaml ./out --variables '{"baseUrl":"https://staging.example.com"}'
 `;
 
-const VALUE_FLAGS = new Set(['--env-file', '--data-file', '--row-count', '--variables', '--response-time']);
-const BOOLEAN_FLAGS = new Set(['--bdd', '--no-overwrite', '--help', '-h']);
+const VALUE_FLAGS = new Set(['--env-file', '--data-file', '--row-count', '--variables', '--response-time', '--tag', '--path', '--method']);
+const BOOLEAN_FLAGS = new Set(['--bdd', '--no-overwrite', '--skip-deprecated', '--help', '-h']);
 
 function parseArgs(argv) {
   const flags = {};
@@ -94,6 +98,12 @@ async function main(argv) {
     envFile: flags['--env-file'] || null,
     overwrite: !flags['--no-overwrite'],
     bdd: !!flags['--bdd'],
+    filters: {
+      tags: flags['--tag']?.split(','),
+      paths: flags['--path']?.split(','),
+      methods: flags['--method']?.split(','),
+      skipDeprecated: !!flags['--skip-deprecated'],
+    },
     responseTimeMs: flags['--response-time'] ? positiveInt(flags['--response-time'], '--response-time') : 5000,
   });
 

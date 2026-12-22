@@ -1,8 +1,35 @@
 # Changelog
 
-## Unreleased
+## 2.1.0
+
+### Added
+- Generate for part of a spec: `tags`, `paths`, `methods` and `skip_deprecated` in the MCP tools,
+  `--tag`, `--path`, `--method` and `--skip-deprecated` in the CLI.
+- Negative tests for documented limits (allowed values, range, length, pattern), missing required
+  query parameters, form fields, and actions on a missing parent (`POST /orders/{id}/cancel`).
+- OpenAPI 3.2 documents are read using the 3.1 rules.
+
+### Changed
+- `analyze_openapi` returns 75 operations at a time with `nextOffset`, and lists the tags. Long lists
+  in other results are cut to 40 entries; the generated README has all of them.
+- With no workspace shared by the client, relative paths resolve against `SWAGGER_MCP_ALLOWED_DIRS`
+  before the server's own folder. An `npx` install no longer writes into the npm cache by default.
+- A spec without operations is now an error instead of an empty suite.
+
+### Fixed
+- Negative tests no longer send bodies the schema accepts, such as a field that is only required in
+  one `anyOf` branch.
+- Example bodies that break their own schema are replaced with a valid body and reported.
+- Requests ask for JSON with an `Accept` header, so APIs that also offer XML pass the contract checks.
+- Array and object query parameters follow `style`, `explode` and `collectionFormat`; parameters
+  described with `content` are supported; form fields follow `encoding`.
+- DELETE requests send the body the spec documents.
+- `4XX` and `2XX` response ranges are used for contract checks and no longer reported as spec gaps.
+
+### Maintenance
 
 - Updated `cross-spawn` to 7.1.2, which fixes a critical command injection flaw on Windows.
+- Prepared for npm and the MCP Registry: added `server.json` and `mcpName`; the README now runs the server with `npx`.
 - CI publishes Allure results to the `ci-results` branch (`npm run test:allure`).
 
 ## 2.0.0

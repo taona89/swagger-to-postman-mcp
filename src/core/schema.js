@@ -326,20 +326,21 @@ function numberExample(schema, type) {
  * @param {object} [options]
  * @param {string} [options.propName] property name, used for heuristics
  * @param {'request'|'response'} [options.mode] request omits readOnly properties
+ * @param {boolean} [options.ignoreExamples] build from types and constraints only
  * @param {boolean} [options.unique] allow {{$timestamp}} suffixes for unique-per-run strings
  */
 export function generateExample(schema, options = {}, depth = 0, stack = []) {
   // A node budget shared by the whole example keeps mutually referencing schemas
   // from producing exponentially large bodies.
   if (depth === 0) options = { ...options, budget: { left: 500 } };
-  const { propName = '', mode = 'request', unique = true, budget } = options;
+  const { propName = '', mode = 'request', unique = true, ignoreExamples = false, budget } = options;
   if (!isObject(schema) || schema.$ref || depth > 8 || stack.includes(schema)) return null;
   if (budget && budget.left-- <= 0) return null;
   const next = [...stack, schema];
   const s = flattenSchema(schema);
 
-  if (s.example !== undefined) return clone(s.example);
-  if (Array.isArray(s.examples) && s.examples.length > 0) return clone(s.examples[0]);
+  if (!ignoreExamples && s.example !== undefined) return clone(s.example);
+  if (!ignoreExamples && Array.isArray(s.examples) && s.examples.length > 0) return clone(s.examples[0]);
   if (s.const !== undefined) return clone(s.const);
   if (s.default !== undefined && s.default !== '') return clone(s.default);
   if (Array.isArray(s.enum) && s.enum.length > 0) return s.enum.find(v => v !== null) ?? s.enum[0];
@@ -392,6 +393,33 @@ export function wrongTypeValue(schema) {
     case 'object': return 'not_an_object';
     default: return undefined;
   }
+}
+
+/** Other wrong-typed values, for fields that accept the first one (e.g. string or integer). */
+export const WRONG_TYPE_FALLBACKS = [{ unexpected: true }, ['unexpected'], true];
+
+/**
+ * Values just outside the limits a field documents (enum, range, length,
+ * pattern), as [{ value, rule }].
+ */
+export function limitViolations(schema) {
+  const s = flattenSchema(schema);
+  const type = schemaType(s);
+  const out = [];
+  if (type === 'string') {
+    if (Array.isArray(s.enum)) return [{ value: 'not-an-allowed-value', rule: 'is not one of the allowed values' }];
+    if (s.minLength > 1) out.push({ value: 'x'.repeat(Math.min(s.minLength, 5001) - 1), rule: `is shorter than ${s.minLength} characters` });
+    if (s.maxLength <= 5000) out.push({ value: 'x'.repeat(s.maxLength + 1), rule: `is longer than ${s.maxLength} characters` });
+    if (s.pattern) out.push({ value: '!invalid!', rule: 'does not match the documented pattern' });
+  } else if (type === 'integer' || type === 'number') {
+    const lowExclusive = typeof s.exclusiveMinimum === 'number' ? s.exclusiveMinimum : s.exclusiveMinimum === true ? s.minimum : undefined;
+    const highExclusive = typeof s.exclusiveMaximum === 'number' ? s.exclusiveMaximum : s.exclusiveMaximum === true ? s.maximum : undefined;
+    const low = lowExclusive ?? (typeof s.minimum === 'number' ? Math.ceil(s.minimum) - 1 : undefined);
+    const high = highExclusive ?? (typeof s.maximum === 'number' ? Math.floor(s.maximum) + 1 : undefined);
+    if (low !== undefined) out.push({ value: low, rule: 'is below the minimum' });
+    if (high !== undefined) out.push({ value: high, rule: 'is above the maximum' });
+  }
+  return out.filter(v => typeof v.value !== 'number' || Math.abs(v.value) <= Number.MAX_SAFE_INTEGER);
 }
 
 /** True when the schema forbids an empty string, so "" is a meaningful negative input. */

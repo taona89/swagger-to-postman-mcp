@@ -44,14 +44,15 @@ export class SuiteBuilder {
   contractFor(endpoint, filter) {
     const contract = {};
     for (const [code, response] of Object.entries(endpoint.responses || {})) {
-      if (!/^\d{3}$/.test(code) || !filter(Number(code))) continue;
+      // "4XX" documents every code in the range that is not listed by itself
+      if (!/^\d(\d\d|xx)$/i.test(code) || !filter(Number(code.replace(/xx/i, '00')))) continue;
       const json = /json/i.test(response.contentType || '');
       let schema = null;
       if (json && response.schema) {
         const converted = toJsonSchema(response.schema, { mode: 'response' });
         schema = Object.keys(converted).length > 0 ? converted : null;
       }
-      if (json || schema) contract[code] = { json, schema };
+      if (json || schema) contract[code.toUpperCase()] = { json, schema };
     }
     return contract;
   }
