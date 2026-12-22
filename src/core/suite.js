@@ -9,7 +9,6 @@ import { NegativeTestGenerator } from '../generators/negative-generator.js';
 import { HTMLReportGenerator } from '../generators/html-report-generator.js';
 import { TechSpecGenerator } from '../generators/tech-spec-generator.js';
 import { DataFileGenerator } from '../generators/data-file-generator.js';
-import { BDDGenerator } from '../generators/bdd-generator.js';
 import { generateSuiteReadme, generateDataDrivenReadme } from '../generators/readme-generator.js';
 import { VariableChecker } from '../validators/variable-checker.js';
 import { CoverageChecker } from '../validators/coverage-checker.js';
@@ -23,6 +22,7 @@ import { START } from '../cases/runtime.js';
 import { loadTestData, mergeRows, toWorkbook, toJson, toCsv } from '../cases/data-file.js';
 import { workbookInfo, customColumns } from '../cases/sync.js';
 import { checkTestData } from '../cases/check.js';
+import { singleFeature, featureFiles } from '../cases/documents.js';
 import { planOf, renderPlan } from '../cases/report.js';
 import { filterSpec } from './filter.js';
 import { repairExamples } from './body-validator.js';
@@ -170,7 +170,10 @@ export async function generateSuite(options) {
     dataFile = `${baseName}_iteration_data.${dataFormat === 'csv' ? 'csv' : 'json'}`;
     contents.set(dataFile, dataFormat === 'csv' ? generator.toCSV(rows) : generator.toJSON(rows));
   }
-  if (bdd) contents.set(`${baseName}_BDD.feature`, new BDDGenerator(apiSpec).generateSingleFile());
+  if (bdd) {
+    const cases = documentCases(apiSpec);
+    contents.set(`${baseName}_BDD.feature`, singleFeature(apiSpec.info.title, cases.rows, cases.groups));
+  }
   contents.set(names.readme, generateSuiteReadme({ apiSpec, files: names, dataFile, specGaps, warnings }));
 
   const files = await writeAll(outputDir, contents, overwrite);
@@ -220,7 +223,7 @@ async function generateDataDrivenSuite(options) {
 
   const generator = new CaseGenerator(apiSpec, { responseTimeMs, rowCount });
   const generated = generator.cases();
-  const { collection, runtime } = buildCollection(generator);
+  const { collection, groups, runtime } = buildCollection(generator);
 
   // Regenerating keeps the test data people have edited
   let rows = generated;
@@ -280,9 +283,9 @@ async function generateDataDrivenSuite(options) {
     ...(files.csv ? [[files.csv, toCsv(rows)]] : []),
     [files.environment, JSON.stringify(environment, null, 2)],
     [files.plan, renderPlan(planOf(collection, rows), { check, specGaps, warnings })],
-    [files.techSpec, new TechSpecGenerator(apiSpec).generate()],
+    [files.techSpec, new TechSpecGenerator(apiSpec, rows).generate()],
   ]);
-  if (bdd) contents.set(`${baseName}_BDD.feature`, new BDDGenerator(apiSpec).generateSingleFile());
+  if (bdd) contents.set(`${baseName}_BDD.feature`, singleFeature(apiSpec.info.title, rows, groups));
   contents.set(files.readme, generateDataDrivenReadme({ apiSpec, files, stats, specGaps, warnings }));
 
   return {
@@ -291,14 +294,21 @@ async function generateDataDrivenSuite(options) {
   };
 }
 
+/** The cases of a spec, for documents that are written without a data-driven suite. */
+function documentCases(apiSpec) {
+  const generator = new CaseGenerator(apiSpec);
+  return { rows: generator.cases(), groups: buildCollection(generator).groups };
+}
+
 /** Generate BDD feature file(s). */
 export async function generateBdd({ specPath, outputDir, singleFile = true, overwrite = true, filters = {} }) {
   const apiSpec = filterSpec(await new OpenAPIParser().parse(specPath), filters);
-  const generator = new BDDGenerator(apiSpec);
+  repairExamples(apiSpec);
+  const { rows, groups } = documentCases(apiSpec);
   const contents = singleFile
-    ? new Map([[`${sanitizeFilename(apiSpec.info.title)}_BDD.feature`, generator.generateSingleFile()]])
-    : generator.generate();
+    ? new Map([[`${sanitizeFilename(apiSpec.info.title)}_BDD.feature`, singleFeature(apiSpec.info.title, rows, groups)]])
+    : featureFiles(rows, groups);
   const resolved = path.resolve(outputDir || './generated');
   const files = await writeAll(resolved, contents, overwrite);
-  return { api: apiSpec.info.title, outputDir: resolved, files, endpoints: apiSpec.endpoints.length };
+  return { api: apiSpec.info.title, outputDir: resolved, files, endpoints: apiSpec.endpoints.length, scenarios: rows.length };
 }

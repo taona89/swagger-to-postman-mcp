@@ -7,7 +7,8 @@ import { NegativeTestGenerator } from '../src/generators/negative-generator.js';
 import { HTMLReportGenerator } from '../src/generators/html-report-generator.js';
 import { TechSpecGenerator } from '../src/generators/tech-spec-generator.js';
 import { DataFileGenerator } from '../src/generators/data-file-generator.js';
-import { BDDGenerator } from '../src/generators/bdd-generator.js';
+import { CaseGenerator } from '../src/cases/case-generator.js';
+import { singleFeature } from '../src/cases/documents.js';
 import { ScriptChecker } from '../src/validators/script-checker.js';
 import { CoverageChecker } from '../src/validators/coverage-checker.js';
 import { toJsonSchema, generateExample } from '../src/core/schema.js';
@@ -182,20 +183,18 @@ test('coverage maps negative requests back to their operations', async () => {
 
 test('BDD scenarios and Postman tests agree on success codes', async () => {
   const spec = await parse(BOOKER_SPEC);
-  const feature = new BDDGenerator(spec).generateSingleFile();
-  assert.ok(!/Feature: Auth\b/.test(feature), 'auth endpoint is not a feature');
+  const feature = singleFeature('T', new CaseGenerator(spec).cases(), new Map());
   const positive = requestItems(new PositiveTestGenerator(spec).generate());
+  const scenarios = feature.split(/^ {2}Scenario: /m).slice(1);
   let compared = 0;
-  for (const [, method, route, codes] of feature.matchAll(/Scenario: Successfully .*? \((\w+) (\S+)\)\n(?:.*\n)*?\s+Then the response status code should be (.+)/g)) {
-    const item = positive.find(i => i.name.startsWith(`${method} ${route}`));
-    const expected = scriptOf(item).split('\n').find(l => l.startsWith('// expected-status:')).slice('// expected-status:'.length).trim();
-    assert.equal(codes.trim(), expected, `${method} ${route}`);
+  for (const scenario of scenarios.filter(t => / - valid request\n/.test(t))) {
+    const [, operation] = /^\S+ (\S+ \S+) - /.exec(scenario);
+    const expected = scriptOf(positive.find(i => i.name.startsWith(`${operation} `))).split('\n').find(l => l.startsWith('// expected-status:')).slice('// expected-status:'.length).trim();
+    assert.equal(/status code should be (.+)/.exec(scenario)[1], expected, operation);
     compared++;
   }
   assert.equal(compared, spec.endpoints.length - 1); // every operation except POST /auth
-  for (const scenario of feature.split(/\n\s*@/).filter(s => s.includes('Given I am not authenticated'))) {
-    assert.ok(!scenario.includes('Given I am authenticated'), 'no-auth scenarios must not authenticate');
-  }
+  for (const scenario of scenarios.filter(t => t.includes('Given I send no credentials'))) assert.ok(!scenario.includes('I am authenticated'));
 });
 
 test('tech spec documents the real API-key header name', async () => {

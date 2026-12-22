@@ -7,12 +7,12 @@
     "url": "https://github.com/taona89/swagger-to-postman-mcp",
     "source": "github"
   },
-  "version": "3.0.1",
+  "version": "3.1.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "swagger-to-postman-mcp",
-      "version": "3.0.1",
+      "version": "3.1.0",
       "transport": {
         "type": "stdio"
       },

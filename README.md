@@ -33,7 +33,12 @@ enforced, limits ignored, ...).
 | `*_test_data.json` | The same rows for Postman and Newman. `--data-file csv` also writes CSV. |
 | `*_environment.json` | `baseUrl`, credentials (marked `secret`) and fixed path values. |
 | `*_TestPlan.html` | Every case and every contract field that will be checked, before you run anything. |
-| `*_TechSpec.md`, `*_README.md`, `*_BDD.feature` (optional) | Documentation, run instructions, Gherkin scenarios. |
+| `*_TechSpec.md` | Technical specification, with every test case and its case id. |
+| `*_BDD.feature` (optional) | One Gherkin scenario per test case, with the same case id. |
+| `*_README.md` | Run instructions. |
+
+The workbook is the source: the JSON file, test plan, technical specification and BDD file list exactly the same
+cases, and `sync` updates them when the workbook changes. (With `--layout split` the specification has no test cases.)
 
 ### Test data
 
@@ -256,10 +261,11 @@ src/cases/                   the single, data-driven collection
   collection.js              builds the collection
   data-file.js               Excel, JSON and CSV files; merging
   check.js, sync.js          data checks and new variables
+  documents.js               test cases in the specification and as Gherkin
   contracts.js, report.js    contract comparison and HTML reports
 src/core/xlsx.js             small Excel reader and writer
 src/parsers/openapi-parser.js  @apidevtools/swagger-parser + Swagger 2.0 normalization
-src/generators/              positive, negative, data file, BDD, tech spec, HTML, README
+src/generators/              positive, negative, data file, tech spec, HTML, README
 src/validators/              variable, coverage and script checkers
 test/                        unit, CLI, MCP-protocol and Newman integration tests
 test/allure-reporter.js      writes Allure results from node:test
@@ -303,7 +309,7 @@ repository and `allowMutationOfExistingData=true`.
 - Postman cannot change files on disk: run sync after adding a variable or editing the workbook.
 - Sync rewrites the workbook when it adds columns. Values and extra sheets are kept; your own colours,
   formulas and charts are not (a `_backup.xlsx` copy is made first).
-- BDD output is specification-level Gherkin; no step definitions are generated.
+- BDD output has no step definitions.
 - If a broken API wrongly accepts an invalid POST from the negative suite, the
   record it creates is not cleaned up (the test still fails).
 - Resources created by the suites are only deleted when the spec has a DELETE for
