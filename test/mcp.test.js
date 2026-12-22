@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { ListRootsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { PROJECT_DIR, BOOKER_SPEC, tempDir, writeJson } from './helpers.js';
+import { PROJECT_DIR, BOOKER_SPEC, tempDir, writeJson, runNewmanJson } from './helpers.js';
 
 let client;
 let workspace;
@@ -44,7 +44,7 @@ test('tools declare annotations and output schemas', async () => {
   for (const name of ['list_swagger_files', 'analyze_openapi', 'validate_spec', 'verify_collection']) {
     assert.equal(byName[name].annotations.readOnlyHint, true, name);
   }
-  for (const name of ['generate_tests', 'generate_bdd']) {
+  for (const name of ['generate_tests', 'generate_bdd', 'sync_test_data', 'report_results']) {
     assert.equal(byName[name].annotations.readOnlyHint, false, name);
     assert.equal(byName[name].annotations.destructiveHint, true, name);
   }
@@ -95,7 +95,8 @@ test('generate_tests returns structured results and refuses to overwrite by defa
   const first = await call(client, 'generate_tests', { spec_path: BOOKER_SPEC, output_dir: out, variables: { baseUrl: 'http://localhost:1' } });
   assert.ok(!first.isError, first.content[0].text);
   assert.equal(first.structuredContent.verification.coverage.negativePercent, 100);
-  assert.ok(first.structuredContent.files.includes('Restful_Booker_Positive.postman_collection.json'));
+  assert.ok(first.structuredContent.files.includes('Restful_Booker.postman_collection.json'));
+  assert.equal(first.structuredContent.verification.data.provenFaulty, 42);
 
   const second = await call(client, 'generate_tests', { spec_path: BOOKER_SPEC, output_dir: out });
   assert.equal(second.isError, true);
@@ -156,4 +157,43 @@ test('large specs give small, pageable results', async () => {
 
   const one = await call(client, 'generate_tests', { spec_path: file, output_dir: path.join(workspace, 'one'), paths: ['/r7'] });
   assert.equal(one.structuredContent.stats.endpoints, 1);
+});
+
+test('sync, verify and report work through the server and stay inside the roots', async () => {
+  const out = path.join(workspace, 'cycle');
+  const made = await call(client, 'generate_tests', { spec_path: BOOKER_SPEC, output_dir: out });
+  assert.ok(!made.isError, made.content[0].text);
+  const at = name => path.join(out, `Restful_Booker${name}`);
+  const files = { collection_path: at('.postman_collection.json'), data_path: at('_test_data.xlsx'), env_path: at('_environment.json'), spec_path: BOOKER_SPEC };
+
+  const synced = await call(client, 'sync_test_data', files);
+  assert.ok(!synced.isError, synced.content[0].text);
+  assert.deepEqual(synced.structuredContent.added, []);
+  assert.equal(synced.structuredContent.check.provenValid, 7);
+
+  const verified = await call(client, 'verify_collection', files);
+  assert.ok(!verified.isError, verified.content[0].text);
+  assert.equal(verified.structuredContent.data.provenFaulty, 42);
+  assert.equal(verified.structuredContent.coverage.positivePercent, 100);
+  assert.deepEqual(verified.structuredContent.variables.missing, []);
+  assert.equal(verified.structuredContent.scripts.warnings.length, 0);
+
+  const { startMock } = await import('./fixtures/restful-booker-mock.js');
+  const mock = await startMock({ faults: ['wrongContract'] });
+  const results = path.join(out, 'results.json');
+  try {
+    await runNewmanJson(files.collection_path, files.env_path, at('_test_data.json'), mock.url, results);
+  } finally { await mock.close(); }
+  const report = await call(client, 'report_results', { results_path: results, data_path: at('_test_data.json') });
+  assert.ok(!report.isError, report.content[0].text);
+  assert.equal(report.structuredContent.totals.failed, 1);
+  assert.deepEqual(report.structuredContent.contract.violations[0], {
+    case_id: 'BOOKING-003', operation: 'GET /booking/{id}', status: 200, field: 'totalprice', expected: 'integer', actual: '"111"',
+  });
+  assert.match(await fs.readFile(path.join(out, 'results.html'), 'utf8'), /1 test case failed/);
+
+  const again = await call(client, 'report_results', { results_path: results, data_path: at('_test_data.json') });
+  assert.match(again.content[0].text, /Refusing to overwrite/);
+  const denied = await call(client, 'report_results', { results_path: results, data_path: at('_test_data.json'), output_path: path.join(outside, 'x.html') });
+  assert.match(denied.content[0].text, /Access denied/);
 });

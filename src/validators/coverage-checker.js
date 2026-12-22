@@ -12,8 +12,21 @@ export class CoverageChecker {
    */
   check(apiSpec, positiveCollection, negativeCollection) {
     const operations = apiSpec.endpoints.map(e => ({ key: e.key, method: e.method, segments: pathSegments(e.path) }));
-    const positive = this.coveredOperations(operations, positiveCollection);
-    const negative = this.coveredOperations(operations, negativeCollection);
+    return this.summary(apiSpec, operations, this.coveredOperations(operations, positiveCollection), this.coveredOperations(operations, negativeCollection));
+  }
+
+  /** Coverage of a data-driven suite: an operation counts when a row for it runs. */
+  checkRows(apiSpec, rows) {
+    const operations = apiSpec.endpoints.map(e => ({ key: e.key, method: e.method, segments: pathSegments(e.path) }));
+    const auth = new AuthContext(apiSpec);
+    const run = rows.filter(r => String(r.run ?? 'Y').toUpperCase() !== 'N');
+    const of = type => new Set(run.filter(r => r.type === type).map(r => r.operation));
+    const positive = of('positive');
+    if (auth.authEndpoint) positive.add(auth.authEndpoint.key);
+    return this.summary(apiSpec, operations, positive, of('negative'));
+  }
+
+  summary(apiSpec, operations, positive, negative) {
 
     const auth = new AuthContext(apiSpec);
     const excluded = auth.authEndpoint ? [`${auth.authEndpoint.key} (authentication endpoint; exercised in setup)`] : [];

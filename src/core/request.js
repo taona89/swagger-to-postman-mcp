@@ -21,7 +21,9 @@ export function parameterValue(param) {
   return toParamString(rawParameterValue(param));
 }
 
-function rawParameterValue(param) {
+export const isSkippedHeader = name => SKIPPED_HEADERS.has(String(name).toLowerCase());
+
+export function rawParameterValue(param) {
   if (param.example !== undefined) return param.example;
   const schema = param.schema || {};
   if (schema.default !== undefined) return schema.default;
@@ -149,7 +151,7 @@ export function isFormBody(body) {
   return !(schema.required || []).some(name => isFileField(schema.properties?.[name]));
 }
 
-const isFileField = prop => prop?.type === 'file' || prop?.format === 'binary' || prop?.format === 'base64';
+export const isFileField = prop => prop?.type === 'file' || prop?.format === 'binary' || prop?.format === 'base64';
 
 /** Request body media types the generators can only send as example text. */
 export function isOpaqueBody(endpoint) {

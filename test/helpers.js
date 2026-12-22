@@ -64,3 +64,17 @@ export function runNewman(collection, environment, baseUrl, iterationData) {
       });
   });
 }
+
+/** Run files the way a user does and write Newman's JSON results. */
+export async function runNewmanJson(collectionFile, environmentFile, dataFile, baseUrl, exportFile) {
+  const newman = require('newman');
+  const environment = JSON.parse(await fs.readFile(environmentFile, 'utf8'));
+  environment.values.find(v => v.key === 'baseUrl').value = baseUrl;
+  const collection = JSON.parse(await fs.readFile(collectionFile, 'utf8'));
+  await new Promise((resolve, reject) => {
+    newman.run({
+      collection, environment, iterationData: dataFile, reporters: ['json'], reporter: { json: { export: exportFile } },
+    }, error => (error ? reject(error) : resolve()));
+  });
+  return JSON.parse(await fs.readFile(exportFile, 'utf8'));
+}

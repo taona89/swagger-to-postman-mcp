@@ -13,7 +13,7 @@ import { BOOKER_SPEC, tempDir, runNewman } from './helpers.js';
 
 async function suite(options = {}) {
   const outputDir = await tempDir('stp-int-');
-  const result = await generateSuite({ specPath: BOOKER_SPEC, outputDir, ...options });
+  const result = await generateSuite({ layout: 'split', specPath: BOOKER_SPEC, outputDir, ...options });
   const read = async marker => JSON.parse(await fs.readFile(path.join(outputDir, result.files.find(f => f.includes(marker))), 'utf8'));
   return {
     result,

@@ -116,7 +116,8 @@ export class NegativeTestGenerator extends SuiteBuilder {
       }
     }
 
-    if (this.auth.requiresAuth(endpoint)) {
+    // Without a declared scheme no request carries credentials, so there is nothing to leave out
+    if (this.auth.requiresAuth(endpoint) && this.auth.sendsAuth(endpoint)) {
       tests.push(this.negativeItem(endpoint, 'noAuth', 'no credentials', { omitAuth: true }));
     }
     return tests;
