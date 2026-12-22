@@ -13,9 +13,14 @@
   `sync_test_data` and `swagger-to-postman check`.
 - `report_results` / `swagger-to-postman report`: HTML results with the contract tests field by field.
 - `swagger-to-postman` command in the npm package.
+- Server errors (a 5xx status, or an error reported in the body) fail every check of a case.
+- Database details in a response fail the case as a security fault.
+- PUT operations that create, ids the client chooses, and optional sign-in are supported in the new layout.
 - Records an API should have refused to create are deleted at the end of the run.
 
 ### Fixed (both layouts)
+- System-wide actions such as `POST /locks` no longer run by default.
+- Paths like `/orgs/{org}` are filled from the record's name instead of its numeric id.
 - Form fields without an example were left out of their own negative tests, so valid data was sent.
 - No "no credentials" tests for operations that never send credentials.
 - Invalid example values in form bodies are replaced and reported.

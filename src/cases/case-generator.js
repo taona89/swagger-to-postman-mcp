@@ -7,12 +7,13 @@ import { NegativeTestGenerator } from '../generators/negative-generator.js';
 import { DataFileGenerator } from '../generators/data-file-generator.js';
 import { depth } from '../generators/suite-builder.js';
 import {
-  categorizeEndpoints, negativeExpectation, NEGATIVE_SCENARIOS, successExpectation, resourceName, pathSegments,
+  categorizeEndpoints, negativeExpectation, NEGATIVE_SCENARIOS, successExpectation, resourceName, pathSegments, isSystemAction,
 } from '../core/endpoints.js';
 import { rawParameterValue, isSkippedHeader, isFileField } from '../core/request.js';
-import { flattenSchema, leafSchemas, leafTypes, schemaType, setOwn } from '../core/schema.js';
+import { nameKeys, flattenSchema, leafSchemas, leafTypes, schemaType, setOwn } from '../core/schema.js';
 import { bodyProblem } from '../core/body-validator.js';
 import { encodeCell } from './cells.js';
+import { OWN_ID_PREFIX } from './runtime.js';
 
 /** Bodies with more fields than this get one column per top-level field. */
 const MAX_BODY_COLUMNS = 40;
@@ -20,6 +21,7 @@ const MAX_KNOWN_FIELDS = 200;
 const MAX_CELL_LENGTH = 32_000; // Excel's limit is 32,767
 
 const isPlainObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+const variableIn = value => /\{\{([^{}]+)\}\}/.exec(value || '')?.[1];
 const statusText = codes => (codes ? codes.join('/') : '2xx');
 const inferType = value => {
   if (Array.isArray(value)) return 'array';
@@ -57,11 +59,32 @@ function toTemplate(example, types, { nested }) {
 
 export class CaseGenerator extends NegativeTestGenerator {
   constructor(apiSpec, options = {}) {
-    super(apiSpec, options);
+    super(apiSpec, { ...options, clientIds: true });
     this.rowCount = options.rowCount ?? 1;
     this.warnings = [];
     this.requests = new Map(); // operation key → { config, template }
+    this.ownIds = new Map(); // operation key → body field that holds the new record's id
+    for (const endpoint of apiSpec.endpoints) this.useOwnId(endpoint);
     for (const endpoint of apiSpec.endpoints) this.requests.set(endpoint.key, this.describe(endpoint));
+  }
+
+  /**
+   * When the response of a create operation documents no id but the client
+   * chooses one in the body, use a value that is unique to the run, so it can
+   * never be the name of an existing record.
+   */
+  useOwnId(endpoint) {
+    const binding = this.plan.bindingCreatedBy(endpoint);
+    const body = endpoint.requestBody;
+    if (!binding || binding.clientId || !binding.param || !body || !/json/i.test(body.contentType) || !isPlainObject(body.example)) return;
+    const properties = flattenSchema(body.schema).properties || {};
+    const field = nameKeys(binding.param, resourceName(endpoint)).find(name => Object.hasOwn(body.example, name) && schemaType(flattenSchema(properties[name])) === 'string');
+    if (!field) return;
+    const value = `${OWN_ID_PREFIX}{{$timestamp}}_{{$randomInt}}`;
+    const candidate = { ...body.example, [field]: value };
+    if (bodyProblem(endpoint, candidate) !== null || flattenSchema(properties[field]).maxLength < 40) return;
+    body.example = candidate;
+    this.ownIds.set(endpoint.key, field);
   }
 
   // ── Request configuration ────────────────────────────────────────────────
@@ -83,10 +106,13 @@ export class CaseGenerator extends NegativeTestGenerator {
       query: endpoint.parameters.filter(p => p.in === 'query').map(parameter),
       headers: endpoint.parameters.filter(p => p.in === 'header' && !isSkippedHeader(p.name)).map(p => ({ ...parameter(p), explode: false })),
       auth: this.credentials(endpoint),
+      ...(isSystemAction(endpoint) ? { systemWide: true } : {}),
+      ...(this.auth.sendsAuth(endpoint) && endpoint.security !== null && !endpoint.requiresAuth ? { authOptional: true } : {}),
       body,
       expected: statusText(successExpectation(endpoint).codes),
     };
-    if (binding) config.creates = { variable: binding.varName, keys: this.createCapture(endpoint).keys, deleteWith: binding.deleteOp?.key ?? null };
+    if (binding) config.creates = { variable: binding.varName, keys: this.createCapture(endpoint).keys, deleteWith: binding.deleteOp?.key ?? null,
+      ...(binding.clientId ? { clientId: binding.clientId } : {}), ...(this.ownIds.has(endpoint.key) ? { fromBody: this.ownIds.get(endpoint.key) } : {}) };
     if (listed) config.lists = { variable: listed.varName, keys: this.listCapture(endpoint).keys };
     if (endpoint.method === 'DELETE' && item) config.releases = item.varName;
     return { config, template };
@@ -98,9 +124,9 @@ export class CaseGenerator extends NegativeTestGenerator {
     const probe = { header: [], url: { raw: '', query: [] } };
     this.auth.apply(probe, endpoint);
     return [
-      ...probe.header.map(h => ({ in: 'header', name: h.key })),
-      ...(probe.url.query || []).map(q => ({ in: 'query', name: q.key })),
-      ...(probe.auth ? [{ in: 'basic', name: 'Authorization' }] : []),
+      ...probe.header.map(h => ({ in: 'header', name: h.key, variable: variableIn(h.value) })),
+      ...(probe.url.query || []).map(q => ({ in: 'query', name: q.key, variable: variableIn(q.value) })),
+      ...(probe.auth ? [{ in: 'basic', name: 'Authorization', variable: 'username' }] : []),
     ];
   }
 
@@ -157,6 +183,9 @@ export class CaseGenerator extends NegativeTestGenerator {
   /** All cases in running order: lists, creates, reads, faults, updates, deletes. */
   cases() {
     const crud = categorizeEndpoints(this.apiSpec.endpoints, this.auth.authEndpoint);
+    const creates = e => !!this.plan.bindingCreatedBy(e)?.clientId;
+    crud.create.push(...crud.update.filter(creates));
+    crud.update = crud.update.filter(e => !creates(e));
     const up = (a, b) => depth(a) - depth(b);
     const nested = e => pathSegments(e.path).some(s => s.includes('{'));
     const everything = [...crud.create, ...crud.update, ...crud.delete, ...crud.read, ...crud.list];

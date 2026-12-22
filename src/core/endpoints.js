@@ -22,6 +22,14 @@ export function resourceName(endpoint) {
   return literals[literals.length - 1] || 'root';
 }
 
+const SYSTEM_ACTION = /^(locks?|unlock|reset|shutdown|restart|reboot|stop|purge|wipe|clear|flush|truncate|drop|restore|recover|rollback|bulk[-_]?delete|delete[-_]?(all|batch|many)|clean(up)?|prune)$/i;
+
+/** POST to a path without parameters whose name says it acts on the whole system, e.g. /locks or /admin/reset. */
+export function isSystemAction(endpoint) {
+  const segments = pathSegments(endpoint.path);
+  return endpoint.method === 'POST' && segments.length > 0 && !segments.some(s => s.includes('{')) && SYSTEM_ACTION.test(segments.at(-1));
+}
+
 export function hasPathParams(endpoint) {
   return endpoint.parameters.some(p => p.in === 'path');
 }

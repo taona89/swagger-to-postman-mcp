@@ -408,7 +408,7 @@ server.registerTool('report_results', {
   },
   outputSchema: {
     report: z.string(), api: z.string(), totals: z.record(z.string(), z.number()), contract: z.looseObject({ responses: z.number(), matched: z.number() }),
-    failures: z.array(z.unknown()), skipped: z.array(z.unknown()), problems: z.array(z.string()), cleanupFailures: z.number(), notice: z.string(),
+    serverErrors: z.array(z.unknown()), securityFindings: z.array(z.unknown()), failures: z.array(z.unknown()), skipped: z.array(z.unknown()), problems: z.array(z.string()), cleanupFailures: z.number(), notice: z.string(),
   },
   annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
 }, async ({ results_path, data_path, output_path, overwrite }) => {

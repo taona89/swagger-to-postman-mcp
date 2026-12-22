@@ -2,15 +2,18 @@
 /**
  * Scripts of the generated collection. They are ordinary functions, so they can
  * be linted and unit-tested here, and are copied into the collection as source
- * text by runtimeScripts(). They may only use each other, decodeCell and `pm`.
+ * text by runtimeScripts(). They may only use each other, decodeCell, the checks in server-error.js and `pm`.
  *
  * One data row = one iteration: "Start" reads the row and jumps to the request
  * named in its `operation` column. After the last row the records that the run
  * created are deleted, newest first.
  */
 import { decodeCell } from './cells.js';
+import { serverErrorIn, databaseLeakIn } from '../core/server-error.js';
 
 export const START = 'Start';
+/** Ids invented by the suite start with this, so they can never be an existing record's. */
+export const OWN_ID_PREFIX = 'stp_test_';
 
 // ── Building requests from a row (no pm: also used by the data checks) ──────
 
@@ -247,15 +250,27 @@ export function prepareStart() {
   saveState(state);
 }
 
+/** A new id for a record the client names itself. */
+export function freshId(kind) {
+  const random = Math.floor(Math.random() * 1e9);
+  if (kind === 'integer') return 1e9 + random;
+  if (kind === 'uuid') return 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => Math.floor(Math.random() * 16).toString(16));
+  return `stp_test_${Date.now()}_${random}`;
+}
+
 /** Why this request must not be sent, or null. */
 export function blockedBecause(config, cells, state, type) {
   const overridden = config.path.filter(p => decodeCell(cells[`path.${p.name}`], 'string').state === 'value');
-  const chained = config.path.filter(p => !overridden.includes(p));
+  // A record that this request creates under a new id cannot be anyone else's
+  const isNew = p => !!(config.creates && config.creates.clientId) && p.variable === config.creates.variable;
+  const chained = config.path.filter(p => !overridden.includes(p) && !isNew(p));
   const missing = chained.filter(p => [undefined, null, ''].includes(pm.variables.get(p.variable)));
   if (missing.length > 0) return `no value for ${missing.map(p => p.name).join(', ')}: nothing was created or listed that provides it`;
-  if (!isMutation(config) || String(pm.variables.get('allowMutationOfExistingData')) === 'true') return null;
-
   const optIn = 'set allowMutationOfExistingData=true to run it';
+  if (String(pm.variables.get('allowMutationOfExistingData')) === 'true') return null;
+  if (config.systemWide) return `acts on the whole system; ${optIn}`;
+  if (!isMutation(config)) return null;
+
   if (config.path.length === 0) return `changes a whole collection; ${optIn}`;
   if (overridden.length > 0 && type !== 'negative') return `changes a record chosen in the test data; ${optIn}`;
   const foreign = chained.filter(p => !state.created.some(entry =>
@@ -273,10 +288,12 @@ export function applyRow(config, cells) {
       const cell = decodeCell(cells[`path.${p.name}`], 'string');
       if (cell.state === 'value') segment = segment.split(`{{${p.variable}}}`).join(toText(cell.value).replace(/[/?#]/g, encodeURIComponent));
     });
+    if (config.newId !== undefined) segment = segment.split(`{{${config.creates.variable}}}`).join(config.newId);
     path[i] = fillText(segment, cells);
   }
 
-  const noAuth = String(cells.auth || '').toLowerCase() === 'none';
+  const blank = a => a.variable && [undefined, null, ''].includes(pm.variables.get(a.variable));
+  const noAuth = String(cells.auth || '').toLowerCase() === 'none' || (!!config.authOptional && config.auth.some(blank));
   const secret = where => (noAuth ? config.auth.filter(a => a.in === where).map(a => a.name.toLowerCase()) : []);
   const query = request.url.query.all().filter(q => !secret('query').includes(String(q.key).toLowerCase()));
   request.url.query.clear();
@@ -324,6 +341,12 @@ export function prepareRequest() {
     }
   }
   if (row.operation) pm.execution.setNextRequest(null);
+  const own = config.creates && config.path.find(p => p.variable === config.creates.variable);
+  if (own && config.creates.clientId && !state.cleaning && decodeCell(cells[`path.${own.name}`], 'string').state === 'default') {
+    config.newId = freshId(config.creates.clientId);
+    state.newId = config.newId;
+    saveState(state);
+  }
   applyRow(config, cells);
 }
 
@@ -331,6 +354,21 @@ export function prepareRequest() {
 
 export function responseJson() {
   try { return pm.response.json(); } catch { return undefined; }
+}
+
+/** A test that also fails, with the same reason, when the server failed. */
+export function check(name, verify) {
+  const failure = pm.variables.get('server_error');
+  pm.test(name, () => {
+    if (failure) pm.expect.fail(failure);
+    verify();
+  });
+}
+
+/** Must run before any test of a response: every later test of the request then fails on a server error. */
+export function noteServerError() {
+  const answered = !!(pm.response && pm.response.code);
+  pm.variables.set('server_error', answered ? serverErrorIn(pm.response.code, pm.response.text()) || '' : 'the API did not answer');
 }
 
 /** Skips and data problems belong to requests that were never sent, so the next response reports them. */
@@ -345,18 +383,21 @@ export function reportNotes(state) {
 export function verifyStart() {
   const config = operationConfig('Start');
   const state = readState();
+  noteServerError();
   reportNotes(state);
   saveState(state);
   pm.variables.set('case_label', 'Sign in');
   pm.variables.set('contract_check', 'Y');
   if (!config.signIn) return;
-  pm.test(`[AUTH] Sign in returns ${config.expected}`, () => {
+  const leak = databaseLeakIn(pm.response.text());
+  check('[SECURITY] Sign in shows no database details', () => { if (leak) pm.expect.fail(leak); });
+  check(`[AUTH] Sign in returns ${config.expected}`, () => {
     pm.expect(statusMatches(config.expected, pm.response.code), `returned ${pm.response.code}`).to.be.true;
   });
   const keys = ['token', 'access_token', 'accessToken', 'id_token', 'idToken', 'jwt', 'auth_token', 'authToken', 'apiKey', 'api_key'];
   const token = pickId(responseJson(), keys, ['data', 'result']);
   const cookies = pm.response.headers.all().filter(h => String(h.key).toLowerCase() === 'set-cookie').map(h => String(h.value).split(';')[0]);
-  pm.test('[AUTH] Sign in returns a token or a session cookie', () => {
+  check('[AUTH] Sign in returns a token or a session cookie', () => {
     pm.expect(typeof token === 'string' || cookies.length > 0, 'no token field and no Set-Cookie header').to.be.true;
   });
   if (typeof token === 'string') {
@@ -378,12 +419,13 @@ export function verifyRequest() {
   if (!config) return;
   const row = currentRow();
   const state = readState();
+  noteServerError();
   reportNotes(state);
 
   if (state.cleaning) {
     const entry = state.cleaning;
     pm.variables.set('contract_check', 'N');
-    pm.test(`[CLEANUP] ${name} removes ${entry.id}`, () => {
+    check(`[CLEANUP] ${name} removes ${entry.id}`, () => {
       pm.expect(statusMatches('2xx/404/410', pm.response.code), `returned ${pm.response.code}`).to.be.true;
     });
     rebind(state, entry.variable);
@@ -401,22 +443,25 @@ export function verifyRequest() {
   pm.variables.set('case_label', id);
   pm.variables.set('contract_check', String(cells.check_contract || 'Y').trim().toUpperCase());
 
-  pm.test(`[STATUS] ${id}: ${name} - ${cells.scenario || 'valid request'} returns ${expected}`, () => {
+  check(`[SERVER] ${id}: no server error in the status or the body`, () => {});
+  const leak = databaseLeakIn(pm.response.text());
+  check(`[SECURITY] ${id}: no database details in the response`, () => { if (leak) pm.expect.fail(leak); });
+  check(`[STATUS] ${id}: ${name} - ${cells.scenario || 'valid request'} returns ${expected}`, () => {
     pm.expect(statusMatches(expected, pm.response.code), `returned ${pm.response.code}`).to.be.true;
   });
   if (!negative) {
-    pm.test(`[TIME] ${id}: response time is below the threshold`, () => {
+    check(`[TIME] ${id}: response time is below the threshold`, () => {
       pm.expect(pm.response.responseTime).to.be.below(Number(pm.variables.get('responseTimeThresholdMs')) || 5000);
     });
   }
   if (pm.response.code === 204) {
-    pm.test(`[BODY] ${id}: a 204 response has no body`, () => { pm.expect(pm.response.text()).to.be.empty; });
+    check(`[BODY] ${id}: a 204 response has no body`, () => { pm.expect(pm.response.text()).to.be.empty; });
   }
   if (cells.expect_field) {
     const wanted = decodeCell(cells.expect_value, 'string');
     const actual = String(cells.expect_field).replace(/\[(\d+)\]/g, '.$1').split('.').filter(Boolean)
       .reduce((node, key) => (node === null || node === undefined ? undefined : node[key]), body);
-    pm.test(`[VALUE] ${id}: ${cells.expect_field} is ${wanted.state === 'value' ? toText(wanted.value) : wanted.state === 'missing' ? 'absent' : 'present'}`, () => {
+    check(`[VALUE] ${id}: ${cells.expect_field} is ${wanted.state === 'value' ? toText(wanted.value) : wanted.state === 'missing' ? 'absent' : 'present'}`, () => {
       if (wanted.state === 'value') pm.expect(toText(actual)).to.eql(toText(wanted.value));
       else if (wanted.state === 'missing') pm.expect(actual === undefined, 'the field is present').to.be.true;
       else pm.expect(actual !== undefined, 'the field is absent').to.be.true;
@@ -424,16 +469,23 @@ export function verifyRequest() {
   }
   if (cells.expect_text) {
     const text = decodeCell(cells.expect_text, 'string').value;
-    pm.test(`[VALUE] ${id}: the response contains "${text}"`, () => { pm.expect(pm.response.text()).to.include(text); });
+    check(`[VALUE] ${id}: the response contains "${text}"`, () => { pm.expect(pm.response.text()).to.include(text); });
   }
 
+  if (!ok && !negative && config.creates && pm.variables.get('server_error')) check(`[CHAIN] ${id}: the created record's id is returned`, () => {});
   if (ok && config.creates) {
-    let created = pickId(body, config.creates.keys, ['data', 'item', 'result']);
+    let created = config.creates.clientId ? state.newId : pickId(body, config.creates.keys, ['data', 'item', 'result']);
     if (created === undefined && pm.response.headers.has('Location')) {
       created = String(pm.response.headers.get('Location')).split('?')[0].replace(/\/+$/, '').split('/').pop() || undefined;
     }
+    if (created === undefined && config.creates.fromBody) {
+      // The client named the record itself. Only a name invented for this run is safe to use and delete.
+      let sent;
+      try { sent = JSON.parse(pm.request.body.raw)[config.creates.fromBody]; } catch { sent = undefined; }
+      if (String(sent).indexOf('stp_test_') === 0) created = sent;
+    }
     if (!negative) {
-      pm.test(`[CHAIN] ${id}: the created record's id is returned`, () => {
+      check(`[CHAIN] ${id}: the created record's id is returned`, () => {
         pm.expect(created, 'no id field in the body and no Location header').to.exist;
       });
     }
@@ -446,6 +498,8 @@ export function verifyRequest() {
       if (negative) state.created.unshift(entry);
       else state.created.push(entry);
       if (!negative) pm.collectionVariables.set(entry.variable, created);
+      // 202: the record is still being made; give the API a moment before the next case uses it
+      if (pm.response.code === 202) setTimeout(() => {}, 1000);
     }
   }
   if (ok && config.lists && !pm.collectionVariables.get(config.lists.variable)) {
@@ -475,9 +529,9 @@ const lines = (functions, main) => [...functions.map(f => f.toString()).join('\n
 export function runtimeScripts() {
   const intro = '// Shared by every request. The test data row decides which request runs, what it sends and what it expects.';
   return {
-    prerequest: [intro, ...lines([...PURE, ...STATE, prepareStart, blockedBecause, applyRow, prepareRequest],
+    prerequest: [intro, ...lines([...PURE, ...STATE, prepareStart, freshId, blockedBecause, applyRow, prepareRequest],
       `if (pm.info.requestName === "${START}") prepareStart(); else prepareRequest();`)],
-    test: [intro, ...lines([decodeCell, toText, statusMatches, pickId, ...STATE, responseJson, reportNotes, verifyStart, rebind, verifyRequest],
+    test: [intro, ...lines([decodeCell, toText, statusMatches, pickId, ...STATE, serverErrorIn, databaseLeakIn, noteServerError, check, responseJson, reportNotes, verifyStart, rebind, verifyRequest],
       `if (pm.info.requestName === "${START}") verifyStart(); else verifyRequest();`)],
   };
 }

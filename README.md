@@ -62,6 +62,16 @@ operation and status, each field with its type and rules, how many responses con
 with what the spec says and what the API sent. Documented responses that never came back are listed too,
 because nothing is known about them.
 
+### Server errors and database leaks
+
+- **Server errors fail every check of the case**, whatever status was expected. A server error is a 5xx status,
+  or a body that reports one (`{"statusCode": 500}`, "Internal Server Error", a stack trace) behind another status.
+- **Database details in a response are a security fault** and fail the case even when the status is right: SQL and
+  driver errors, queries, connection strings and password hashes. The report says what kind of detail leaked, and
+  never repeats the leaked text.
+
+Both have their own section in the report, and both also apply to the split layout.
+
 ### Split layout
 
 `--layout split` (MCP: `layout: "split"`) gives the separate positive and negative collections of version 2.
@@ -90,6 +100,10 @@ because nothing is known about them.
 
 ### Data safety
 
+- Actions on the whole system, recognised by their name (`POST /locks`, `/admin/reset`, `/backup/restore`...), do
+  not run unless `allowMutationOfExistingData=true`.
+- Where the client names a record (`PUT /collections/{name}`, or an id in a POST body), the suite uses a new name
+  starting with `stp_test_`. It never uses or deletes a record by a name it did not invent.
 - The single collection deletes everything it created after the last row, newest first.
 - Every request that can modify existing data (PUT, PATCH, DELETE, and POST to a
   path with a parameter such as `/orders/{id}/cancel`) only runs when **every
@@ -235,6 +249,7 @@ src/core/                    shared logic
   paths.js                   allowed-roots file access policy
   filter.js                  selection by tag, path and method
   body-validator.js          checks valid and faulty bodies against the schema
+  server-error.js            recognises server errors and database leaks
   escape.js                  JS / HTML / Markdown / Gherkin escaping
 src/cases/                   the single, data-driven collection
   case-generator.js          scenarios -> rows, and the configuration of each request
@@ -268,6 +283,21 @@ branch, it publishes Allure results to the `ci-results` branch.
 `test/allure-reporter.js` is a small reporter that writes those results from
 `node:test`, with no extra dependency.
 
+## Tried against real servers
+
+Besides the mocks in this repo, version 3 was run against the real server software of four open-source APIs,
+each started locally:
+
+| API | Requests | Cases | Ran | Passed | Server errors found |
+|---|---|---|---|---|---|
+| Restful Booker | 7 | 49 | 49 | 7 | 10 |
+| Qdrant 1.12.5 | 71 | 272 | 251 | 209 | 2 |
+| Meilisearch 1.15.2 | 111 | 436 | 417 | 332 | 0 |
+| Gitea 1.22.6 | 404 | 1,819 | 1,391 | 924 | 14 |
+
+Every check on every server error failed, as it should. Failed cases are differences between a spec and its server;
+many need better test data than a spec can give, which is what the workbook is for.
+
 ## Known limitations
 
 - Postman cannot change files on disk: run sync after adding a variable or editing the workbook.
@@ -280,10 +310,10 @@ branch, it publishes Allure results to the `ci-results` branch.
   them (generation warns otherwise).
 - Non-JSON, non-form request bodies (XML, plain text) are sent as the spec's
   example text, without field-level negative tests.
-- POST "actions" on a collection path without a parameter (e.g.
-  `POST /orders/bulk-delete`, `POST /admin/reset`) look like creates and are not
-  guarded. Review such operations before running the positive suite against
-  shared data.
+- System-wide actions are recognised by name only. An action with an unusual name
+  (e.g. `POST /maintenance`) looks like a create and is not guarded. Review such
+  operations before running a suite against shared data.
+- Database leaks are recognised by known wording, so an unusual message can be missed.
 - Path parameters whose collection has no create or list endpoint are read from
   the environment; update/delete on those resources are skipped unless
   `allowMutationOfExistingData=true`.

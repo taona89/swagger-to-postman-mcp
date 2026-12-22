@@ -12,10 +12,12 @@ import { OpenAPIParser } from '../src/parsers/openapi-parser.js';
 import { loadTestData, toJson } from '../src/cases/data-file.js';
 import { analyseRun, summarize, renderResults } from '../src/cases/report.js';
 import { runtimeScripts } from '../src/cases/runtime.js';
+import { serverErrorIn, databaseLeakIn } from '../src/core/server-error.js';
 import { startMock } from './fixtures/restful-booker-mock.js';
 import { startOrdersMock } from './fixtures/orders-mock.js';
 import { kitchenSpec, startKitchenMock } from './fixtures/kitchen.js';
-import { PROJECT_DIR, BOOKER_SPEC, tempDir, writeJson, requestItems, runNewmanJson, scriptOf } from './helpers.js';
+import { namedSpec, startNamedMock } from './fixtures/named.js';
+import { PROJECT_DIR, BOOKER_SPEC, tempDir, writeJson, requestItems, runNewman, runNewmanJson, scriptOf } from './helpers.js';
 
 const ORDERS_SPEC = path.join(PROJECT_DIR, 'test', 'fixtures', 'orders.yaml');
 
@@ -201,10 +203,89 @@ test('the embedded scripts only depend on each other and on the Postman sandbox'
   const allowed = new Set(['pm', 'console']);
   for (const lines of Object.values(runtimeScripts())) {
     const code = lines.join('\n');
-    const defined = new Set([...code.matchAll(/^function (\w+)/gm)].map(m => m[1]));
-    for (const [, name] of code.matchAll(/(?<![.\w'"`])([a-z]\w*)\(/g)) {
-      if (['if', 'for', 'while', 'switch', 'catch', 'function', 'return', 'encodeURIComponent'].includes(name)) continue;
+    const defined = new Set([...code.matchAll(/^function (\w+)\(([^)]*)\)/gm)].flatMap(m => [m[1], ...m[2].split(/\W+/)]));
+    for (const [, name] of code.replace(/^\s*(const \w+ = |\['a .*?', )\/.*$/gm, '').matchAll(/(?<![.\w'"`])([a-z]\w*)\(/g)) {
+      if (['if', 'for', 'while', 'switch', 'catch', 'function', 'return', 'encodeURIComponent', 'setTimeout'].includes(name)) continue;
       assert.ok(defined.has(name) || allowed.has(name) || new RegExp(`(const|let) ${name}\\b`).test(code), `${name} is not defined in the script`);
     }
   }
+});
+
+for (const fault of ['crashes', 'hidesCrash']) {
+  test(`every check of a case fails when the server ${fault}`, async () => {
+    const suite = await orders();
+    const mock = await startOrdersMock({ faults: [fault] });
+    try {
+      const outcome = await run(suite, mock.url);
+      const crashed = outcome.raw.run.executions.filter(e => e.item.name === 'POST /orders');
+      assert.ok(crashed.length > 10);
+      for (const execution of crashed) {
+        const checks = execution.assertions.filter(a => !/^\[(SKIPPED|DATA)\]/.test(a.assertion));
+        assert.ok(checks.length >= 4 && checks.every(a => a.error), checks.filter(a => !a.error).map(a => a.assertion).join());
+      }
+      assert.equal(outcome.serverErrors.length, crashed.length);
+      assert.ok(outcome.failures.some(f => /the server failed|reports statusCode 500/.test(f.problem)));
+      const html = renderResults(outcome.analysis);
+      assert.match(html, /<h2>Server errors<\/h2>/);
+      assert.ok(!html.includes('secret-value'));
+    } finally { await mock.close(); }
+  });
+
+  test(`split layout: every check fails when the server ${fault}`, async () => {
+    const outputDir = await tempDir();
+    const result = await generateSuite({ layout: 'split', specPath: ORDERS_SPEC, outputDir, variables: { token: 't' } });
+    const read = async marker => JSON.parse(await fs.readFile(path.join(outputDir, result.files.find(f => f.includes(marker))), 'utf8'));
+    const mock = await startOrdersMock({ faults: [fault] });
+    try {
+      const { executions } = await runNewman(await read('_Negative.'), await read('_environment.'), mock.url);
+      const crashed = executions.filter(e => e.request.method === 'POST' && e.request.url.getPath() === '/orders');
+      assert.ok(crashed.length > 10);
+      for (const e of crashed) assert.ok(e.assertions.length > 2 && e.assertions.every(a => a.error), e.item.name);
+    } finally { await mock.close(); }
+  });
+}
+
+test('database details in a response fail the case even when the status is right', async () => {
+  const suite = await orders();
+  const mock = await startOrdersMock({ faults: ['leaksDatabase'] });
+  try {
+    const outcome = await run(suite, mock.url);
+    assert.deepEqual(outcome.failures.map(f => [f.operation, f.problem]), [['GET /orders/{orderId}', 'the response exposes a SQL error']]);
+    assert.equal(outcome.securityFindings.length, 1);
+    const html = renderResults(outcome.analysis);
+    assert.match(html, /<h2>Security<\/h2>/);
+    assert.ok(!html.includes('orders.ref'), 'the leaked text is not repeated');
+  } finally { await mock.close(); }
+});
+
+test('records named by the client: PUT creates, accepted POSTs, optional sign-in', async () => {
+  const spec = await writeJson(path.join(await tempDir(), 'named.json'), namedSpec);
+  for (const apiKey of ['k', '']) {
+    const suite = await generate(spec, { variables: apiKey ? { apiKey } : {} });
+    const mock = await startNamedMock();
+    try {
+      const outcome = await run(suite, mock.url);
+      assert.deepEqual(outcome.failures, []);
+      assert.deepEqual(outcome.skipped.map(s => s.problem.split(';')[0]), ['acts on the whole system']);
+      assert.deepEqual([[...mock.boxes.keys()], [...mock.queues]], [['mine'], ['mine']], 'existing records survive, new ones are deleted');
+      assert.ok(!mock.requests.some(r => r.method !== 'GET' && r.path.endsWith('/mine')));
+      assert.ok(!mock.requests.some(r => r.path === '/locks'));
+      assert.ok(mock.requests.every(r => r.key === (apiKey || undefined)), 'credentials are sent only when there are any');
+    } finally { await mock.close(); }
+  }
+});
+
+test('server error and database leak detection', () => {
+  for (const [status, text] of [[500, ''], [503, '{}'], [200, 'Internal Server Error'], [200, '{"statusCode":500}'], [400, '{"error":{"code":502}}'], [200, '{"message":"Unhandled exception in X"}'], [200, 'Traceback (most recent call last)\n  File']]) {
+    assert.ok(serverErrorIn(status, text), `${status} ${text}`);
+  }
+  for (const [status, text] of [[200, '{"price":500,"code":500}'], [404, '{"status":404}'], [200, '[{"status":500}]'], [200, ''], [201, '{"note":"we met at (noon)"}']]) {
+    assert.equal(serverErrorIn(status, text), null, `${status} ${text}`);
+  }
+  for (const text of ['no such column: badge.slug', 'pq: relation "users" does not exist', 'ORA-00942: table or view', "Duplicate entry 'x' for key 'email'", 'postgres://u:p@db/x', 'SELECT id, name FROM users WHERE id = 1',
+    '{"hash":"$2b$12$C6UzMDM.H6dfI/f/IKcEeO7ZbZ1J8bGZ0m0y9o6b1kqk5h8xkq3aW"}', 'SequelizeDatabaseError: x', 'Server=db;Database=x;User Id=sa;Password=y']) {
+    assert.ok(databaseLeakIn(text), text);
+    assert.ok(!databaseLeakIn(text).includes(text));
+  }
+  for (const text of ['Please select an item from the list where you left it', '{"id":1,"table":"oak"}', 'Update settings', 'The database is described at https://example.com', '']) assert.equal(databaseLeakIn(text), null, text);
 });

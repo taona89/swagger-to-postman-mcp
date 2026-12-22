@@ -21,6 +21,8 @@ function orderProblem(body, faults) {
   return null;
 }
 
+const match0 = url => /^\/orders\/2147483647$/.test(url.pathname);
+
 export async function startOrdersMock({ faults = [] } = {}) {
   const on = new Set(faults);
   const orders = new Map();
@@ -35,6 +37,9 @@ export async function startOrdersMock({ faults = [] } = {}) {
         res.end(body === undefined ? undefined : JSON.stringify(body));
       };
       const bad = message => send(422, { message });
+      if (on.has('crashes') && req.method === 'POST' && url.pathname === '/orders') { send(500, { message: 'boom', token: 'secret-value' }); return; }
+      if (on.has('leaksDatabase') && req.method === 'GET' && match0(url)) { send(404, { message: 'SQLITE_ERROR: no such column: orders.ref' }); return; }
+      if (on.has('hidesCrash') && req.method === 'POST' && url.pathname === '/orders') { send(raw.includes('"quantity": 0') ? 422 : 201, { statusCode: 500, error: 'Internal Server Error' }); return; }
       if (req.headers.authorization !== 'Bearer t') { send(401, { message: 'no token' }); return; }
 
       if (url.pathname === '/subscriptions' && req.method === 'POST') {

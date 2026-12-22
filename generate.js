@@ -145,6 +145,8 @@ async function reportCommand([resultsFile, dataFile], flags) {
   await fs.writeFile(out, renderResults(analysis));
   const { totals, contract } = summarize(analysis);
   console.log(`${totals.passed} passed, ${totals.failed} failed, ${totals.skipped} skipped`);
+  if (analysis.serverErrors.length > 0) console.log(`Server errors: ${analysis.serverErrors.length} (every check of these cases failed)`);
+  if (analysis.leaks.length > 0) console.log(`Security: ${analysis.leaks.length} responses expose database details`);
   console.log(`Contract: ${contract.matched} of ${contract.responses} responses match; ${contract.exercised} of ${contract.documented} documented responses checked`);
   console.log(`Report: ${out}`);
   return 0;
