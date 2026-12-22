@@ -71,20 +71,22 @@ response contract broken, auth not enforced, ...).
 
 ## Install
 
+Requires Node.js 22 or newer. As an MCP server there is nothing to install: your
+client runs the package with `npx`, as shown below. For the CLI, or to work on the
+code, clone the repo:
+
 ```bash
 git clone https://github.com/taona89/swagger-to-postman-mcp.git
 cd swagger-to-postman-mcp
 npm ci
 ```
 
-Requires Node.js 22 or newer.
-
 ## Use as an MCP server
 
 Claude Code:
 
 ```bash
-claude mcp add swagger-to-postman -- node /absolute/path/to/swagger-to-postman-mcp/index.js
+claude mcp add swagger-to-postman -- npx -y swagger-to-postman-mcp
 ```
 
 Claude Desktop (`claude_desktop_config.json`):
@@ -93,15 +95,15 @@ Claude Desktop (`claude_desktop_config.json`):
 {
   "mcpServers": {
     "swagger-to-postman": {
-      "command": "node",
-      "args": ["/absolute/path/to/swagger-to-postman-mcp/index.js"],
+      "command": "npx",
+      "args": ["-y", "swagger-to-postman-mcp"],
       "env": { "SWAGGER_MCP_ALLOWED_DIRS": "/absolute/path/to/your/specs" }
     }
   }
 }
 ```
 
-Try it without a client: `npx @modelcontextprotocol/inspector node index.js`
+Try it without a client: `npx @modelcontextprotocol/inspector npx -y swagger-to-postman-mcp`
 
 ### Tools
 
