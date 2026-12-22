@@ -1,6 +1,6 @@
 {
   "name": "swagger-to-postman-mcp",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "mcpName": "io.github.taona89/swagger-to-postman-mcp",
   "description": "MCP server and CLI that turn OpenAPI 3.x and Swagger 2.0 specs into a data-driven Postman suite with Excel test data and contract reports",
   "homepage": "https://github.com/taona89/swagger-to-postman-mcp#readme",

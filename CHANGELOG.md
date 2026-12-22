@@ -1,5 +1,18 @@
 # Changelog
 
+## 3.0.1
+
+### Fixed
+- A large response containing "SELECT" and many spaces could hang the database leak check for minutes.
+- The reason for a server error, and contract violations, could repeat leaked database text in the report.
+- A real id typed into a *negative* case could be changed or deleted without the opt-in.
+- `sync` could write its backup through a symbolic link.
+- Updated `hono` for a low-severity advisory in code this tool does not use.
+- A damaged workbook with an extreme row or column number could exhaust memory.
+- A record id from an earlier row could be reused after a PUT with an id from the test data.
+- The documentation used `npx` commands that only work once the package is on npm, and listed the allowed
+  folders in the wrong order.
+
 ## 3.0.0
 
 ### Changed **(breaking)**

@@ -55,12 +55,12 @@ or in a project's `.mcp.json`:
 Only files inside the allowed roots:
 
 1. the roots your MCP client exposes (usually the open workspace),
-2. this project directory (bundled `swagger/` specs, default `generated/` output),
-3. directories listed in `SWAGGER_MCP_ALLOWED_DIRS`.
+2. directories listed in `SWAGGER_MCP_ALLOWED_DIRS`,
+3. this project directory (bundled `swagger/` specs).
 
-Relative paths resolve against the first root. `generate_tests` and
-`generate_bdd` refuse to overwrite existing files unless called with
-`overwrite: true`.
+Relative paths, and the default `generated/` output folder, use the first root in that list.
+`generate_tests`, `generate_bdd` and `report_results` refuse to overwrite existing files unless
+called with `overwrite: true`. `sync_test_data` updates the test data in place and backs up the workbook.
 
 ### Example prompts
 
