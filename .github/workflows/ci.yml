@@ -1,9 +1,13 @@
 name: CI
 
+# Any change to the tests or the code they use starts a run. Changes to documents alone do not.
 on:
+  workflow_dispatch:
   push:
     branches: [master]
+    paths-ignore: ['**.md', 'docs/**', LICENSE]
   pull_request:
+    paths-ignore: ['**.md', 'docs/**', LICENSE]
 
 permissions:
   contents: read
