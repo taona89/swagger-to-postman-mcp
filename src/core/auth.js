@@ -33,7 +33,7 @@ export class AuthContext {
    */
   schemesFor(endpoint) {
     if (endpoint.security === null) return this.schemes.slice(0, 1);
-    if (!endpoint.requiresAuth) return [];
+    if (!this.sendsAuth(endpoint)) return [];
     const schemes = (endpoint.authSchemeKeys || []).map(key => this.schemes.find(s => s.key === key)).filter(Boolean);
     return schemes.length > 0 ? schemes : this.schemes.slice(0, 1);
   }
@@ -47,7 +47,8 @@ export class AuthContext {
   /** Whether requests for this endpoint should carry credentials. */
   sendsAuth(endpoint) {
     if (this.isAuthEndpoint(endpoint)) return false;
-    if (endpoint.security !== null) return endpoint.requiresAuth === true;
+    // Optional security ([{ key: [] }, {}]) still sends credentials: the server may be set up to need them
+    if (endpoint.security !== null) return endpoint.requiresAuth === true || (endpoint.authSchemeKeys || []).length > 0;
     // Spec is silent: send credentials if there is any way to obtain them.
     return this.schemes.length > 0 || !!this.authEndpoint;
   }

@@ -14,10 +14,10 @@ export class VariableChecker {
    * @param {object} environment Postman environment ({ values: [{ key, value }] })
    * @returns {{ total:number, resolved:number, missing:string[], empty:string[], unused:string[], runtime:string[] }}
    */
-  check(positiveCollection, negativeCollection, environment) {
+  check(positiveCollection, negativeCollection, environment, runtimeNames = []) {
     const collections = [positiveCollection, negativeCollection].filter(Boolean);
     const referenced = new Set();
-    const runtime = new Set();
+    const runtime = new Set(runtimeNames);
     const declared = new Map();
     for (const collection of collections) {
       scanCollectionVariables(collection).forEach(v => referenced.add(v));

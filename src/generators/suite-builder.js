@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { AuthContext } from '../core/auth.js';
 import { ChainPlan } from '../core/plan.js';
 import { buildRequest } from '../core/request.js';
-import { successExpectation, resourceName, pathSegments, isPathParamSegment } from '../core/endpoints.js';
+import { successExpectation, resourceName, pathSegments, isPathParamSegment, isSystemAction } from '../core/endpoints.js';
 import { toJsonSchema, idKeyCandidates, flattenSchema } from '../core/schema.js';
 import { TestScriptGenerator } from './test-script-generator.js';
 
@@ -20,7 +20,7 @@ export class SuiteBuilder {
     this.apiSpec = apiSpec;
     this.responseTimeMs = options.responseTimeMs ?? 5000;
     this.auth = new AuthContext(apiSpec);
-    this.plan = new ChainPlan(apiSpec, this.auth);
+    this.plan = new ChainPlan(apiSpec, this.auth, { clientIds: !!options.clientIds });
     /** Default environment values contributed by this suite (name → value). */
     this.envDefaults = new Map(this.plan.staticVars);
   }
@@ -79,6 +79,7 @@ export class SuiteBuilder {
    * @returns {{ ownedVars: string[], needsOptIn: boolean, reason: string|null }}
    */
   mutationGuard(endpoint, { exclude = [] } = {}) {
+    if (isSystemAction(endpoint)) return { ownedVars: [], needsOptIn: true, reason: 'acts on the whole system' };
     const segments = pathSegments(endpoint.path);
     const hasParams = segments.some(s => s.includes('{'));
     const mutating = ['PUT', 'PATCH', 'DELETE'].includes(endpoint.method) || (endpoint.method === 'POST' && hasParams);
@@ -138,13 +139,13 @@ export class SuiteBuilder {
   createCapture(endpoint) {
     const binding = this.plan.bindingCreatedBy(endpoint);
     if (!binding) return null;
-    return { kind: 'create', varName: binding.varName, keys: idKeyCandidates(this.successSchema(endpoint), resourceName(endpoint)) };
+    return { kind: 'create', varName: binding.varName, keys: idKeyCandidates(this.successSchema(endpoint), resourceName(endpoint), binding.param) };
   }
 
   listCapture(endpoint) {
     const binding = this.plan.bindingListedBy(endpoint);
     if (!binding) return null;
-    return { kind: 'list', varName: binding.varName, keys: idKeyCandidates(this.successSchema(endpoint), resourceName(endpoint)) };
+    return { kind: 'list', varName: binding.varName, keys: idKeyCandidates(this.successSchema(endpoint), resourceName(endpoint), binding.param) };
   }
 
   /** Positive-style request (used for setup/teardown in both suites). */

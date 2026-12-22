@@ -18,7 +18,7 @@ import { tempDir, writeJson, runNewman, requestItems, scriptOf } from './helpers
 async function kitchenSuite(options = {}) {
   const dir = await tempDir('stp-kitchen-');
   const specPath = await writeJson(path.join(dir, 'kitchen.json'), kitchenSpec);
-  const result = await generateSuite({ specPath, outputDir: path.join(dir, 'out'), ...options });
+  const result = await generateSuite({ layout: 'split', specPath, outputDir: path.join(dir, 'out'), ...options });
   const read = async marker => JSON.parse(await fs.readFile(path.join(result.outputDir, result.files.find(f => f.includes(marker))), 'utf8'));
   const dataFile = result.files.find(f => f.includes('_iteration_data.'));
   return {

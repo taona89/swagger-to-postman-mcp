@@ -11,10 +11,30 @@
  *  - Otherwise the variable is static and goes into the environment file.
  */
 import { pathSegments, isPathParamSegment, literalSegments } from './endpoints.js';
-import { generateExample, stripDynamicVariables } from './schema.js';
+import { generateExample, stripDynamicVariables, flattenSchema, schemaType } from './schema.js';
+
+/** A PUT that documents 201 or calls itself "create" makes a new record; one that documents 404 only updates. */
+function createsByPut(endpoint) {
+  if (endpoint.responses['404']) return false;
+  return !!endpoint.responses['201'] || /creat|upsert/i.test(`${endpoint.operationId} ${endpoint.summary}`);
+}
+
+/** Kind of fresh id a client can invent for a path parameter, or null. */
+function clientIdKind(param) {
+  const schema = flattenSchema(param?.schema || {});
+  if (schema.enum || schema.pattern || schema.maximum !== undefined || schema.maxLength < 40) return null;
+  const type = schemaType(schema);
+  if (type === 'integer' || type === 'number') return 'integer';
+  if (schema.format === 'uuid') return 'uuid';
+  return schema.format ? null : 'string';
+}
 
 export class ChainPlan {
-  constructor(apiSpec, authContext) {
+  /**
+   * @param {object} [options]
+   * @param {boolean} [options.clientIds] also treat "PUT /things/{name}" as a create operation where the spec says it creates
+   */
+  constructor(apiSpec, authContext, { clientIds = false } = {}) {
     this.apiSpec = apiSpec;
     this.bindings = new Map();    // collection path prefix → binding
     this.staticVars = new Map();  // variable name → default value (environment)
@@ -48,6 +68,11 @@ export class ChainPlan {
     for (const binding of this.bindings.values()) {
       const itemPath = new RegExp(`^${binding.prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\/$/, '')}/\\{[^}]+\\}$`);
       binding.createOp = apiSpec.endpoints.find(e => e.method === 'POST' && norm(e.path) === binding.prefix && !authContext.isAuthEndpoint(e)) || null;
+      if (!binding.createOp && clientIds) {
+        const put = apiSpec.endpoints.find(e => e.method === 'PUT' && itemPath.test(norm(e.path)) && createsByPut(e));
+        const kind = put && clientIdKind(binding.param);
+        if (kind) { binding.createOp = put; binding.clientId = kind; }
+      }
       binding.listOp = apiSpec.endpoints.find(e => e.method === 'GET' && norm(e.path) === binding.prefix) || null;
       binding.deleteOp = apiSpec.endpoints.find(e => e.method === 'DELETE' && itemPath.test(norm(e.path))) || null;
       binding.runtime = !!(binding.createOp || binding.listOp);

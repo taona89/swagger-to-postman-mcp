@@ -1,5 +1,30 @@
 # Changelog
 
+## 3.0.0
+
+### Changed **(breaking)**
+- The default output is one data-driven collection with Excel and JSON test data. `--layout split`
+  (MCP: `layout: "split"`) keeps the separate positive and negative collections.
+- `row_count` means valid data sets per create/update operation in the new layout, and its default is 1.
+
+### Added
+- `sync_test_data` / `swagger-to-postman sync`: new `{{variables}}` become test data columns.
+- Data checks that prove positive data valid and negative data faulty, in `verify_collection`,
+  `sync_test_data` and `swagger-to-postman check`.
+- `report_results` / `swagger-to-postman report`: HTML results with the contract tests field by field.
+- `swagger-to-postman` command in the npm package.
+- Server errors (a 5xx status, or an error reported in the body) fail every check of a case.
+- Database details in a response fail the case as a security fault.
+- PUT operations that create, ids the client chooses, and optional sign-in are supported in the new layout.
+- Records an API should have refused to create are deleted at the end of the run.
+
+### Fixed (both layouts)
+- System-wide actions such as `POST /locks` no longer run by default.
+- Paths like `/orgs/{org}` are filled from the record's name instead of its numeric id.
+- Form fields without an example were left out of their own negative tests, so valid data was sent.
+- No "no credentials" tests for operations that never send credentials.
+- Invalid example values in form bodies are replaced and reported.
+
 ## 2.1.0
 
 ### Added

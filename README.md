@@ -5,29 +5,76 @@
 ![MCP](https://img.shields.io/badge/MCP-Model%20Context%20Protocol-blueviolet)
 ![OpenAPI](https://img.shields.io/badge/OpenAPI-3.0%20%7C%203.1%20%7C%203.2%20%7C%20Swagger%202.0-85EA2D?logo=swagger&logoColor=white)
 
-> An MCP server and CLI that turn an OpenAPI / Swagger spec into runnable Postman
-> suites: positive tests with response-schema contract checks, negative tests with
-> one fault per request, a Postman environment, optional data-driven iteration
-> files, BDD scenarios, a tech spec and an HTML summary.
+> An MCP server and CLI that turn an OpenAPI / Swagger spec into a data-driven Postman
+> suite: **one collection** with one request per operation, **test data in Excel** where
+> every row is a test case with its expected result, and an **HTML report** that shows the
+> contract tests field by field.
 
-The generated suites are verified in this repo's own test suite: they are run
-with Newman against a spec-compliant mock API and must pass with zero failures,
-must leave the API's existing data untouched, and must **fail** when the mock is
-switched into one of several deliberately broken modes (wrong types accepted,
-response contract broken, auth not enforced, ...).
+The generated suites are verified in this repo's own test suite: they are run with Newman
+against spec-compliant mock APIs and must pass with zero failures, must leave the API's
+existing data untouched, and must **fail** when a mock is switched into one of several
+deliberately broken modes (wrong types accepted, response contract broken, auth not
+enforced, limits ignored, ...).
 
 ---
 
-## What gets generated
+## How it works
 
-| Output | Contents |
-|--------|----------|
-| `*_Positive.postman_collection.json` | One request per operation. Status code asserted against **all documented 2xx codes**; JSON body validated with `pm.response.to.have.jsonSchema()` against the documented schema; response-time threshold. CRUD chaining: create → read → update → delete on the resource the run created. |
-| `*_Negative.postman_collection.json` | Per operation: missing required field (each, except readOnly), wrong type (each property, up to 25 per operation), empty string (only where the schema forbids it), value outside the documented limits (allowed values, range, length, pattern), missing required query parameter, malformed JSON, invalid id format, non-existent id (only when a guaranteed-unused id exists), no credentials (only where auth is required). Disposable test data is created in setup and deleted in teardown. |
-| `*_environment.json` | `baseUrl`, credentials (marked `secret`), and values for path parameters that cannot be chained. |
-| `*_iteration_data.{csv,json}` | Optional. Rows for every request-body field, in columns named `body.<field>` (nested fields as `body.a.b`, so they never shadow variables like `{{username}}`); the positive suite becomes data-driven and restores JSON types. |
-| `*_BDD.feature` | Optional. Gherkin scenarios using the same status oracles as the Postman suites (specification-level, no step definitions). |
-| `*_TechSpec.md`, `*_Report.html`, `*_README.md` | Documentation, HTML summary with coverage and spec gaps, run instructions. |
+1. **Generate** a suite from the spec.
+2. **Edit** the Excel test data, or turn a value in the collection into a `{{variable}}`.
+3. **Sync**: new variables become columns, the JSON file for the runner is updated, and the data is checked.
+4. **Run** it with Newman or the Postman app.
+5. **Report**: turn Newman's JSON results into HTML.
+
+| File | Contents |
+|------|----------|
+| `*.postman_collection.json` | One request per operation, grouped by resource. The shared logic sits once at collection level; each request holds only its response contract. |
+| `*_test_data.xlsx` | Test data to edit: one sheet per part of the API, a guide, dropdowns, and a Contracts sheet with every documented response field. |
+| `*_test_data.json` | The same rows for Postman and Newman. `--data-file csv` also writes CSV. |
+| `*_environment.json` | `baseUrl`, credentials (marked `secret`) and fixed path values. |
+| `*_TestPlan.html` | Every case and every contract field that will be checked, before you run anything. |
+| `*_TechSpec.md`, `*_README.md`, `*_BDD.feature` (optional) | Documentation, run instructions, Gherkin scenarios. |
+
+### Test data
+
+| run | case_id | operation | type | scenario | body.sku | body.quantity | expected_status |
+|---|---|---|---|---|---|---|---|
+| Y | ORDERS-002 | POST /orders | positive | valid request | TEST | 1 | 201 |
+| Y | ORDERS-004 | POST /orders | negative | missing required field "sku" | `<missing>` | 1 | 400/422 |
+| Y | ORDERS-017 | POST /orders | negative | "sku" is longer than 12 characters | xxxxxxxxxxxxx | 1 | 400/422 |
+
+- A blank cell uses the valid default. `<missing>`, `<empty>`, `<null>`, `<json:...>` and `<text:...>` send exactly that.
+- Generated negative cases cover missing fields, wrong types, empty values, documented limits, malformed
+  JSON, missing query parameters, invalid and non-existent ids, and missing credentials.
+- `expect_field`, `expect_value` and `expect_text` check the content of a response.
+- Regenerating with overwrite keeps every row people edited and adds only new cases.
+
+### Data checks
+
+`sync_test_data`, `verify_collection` and `swagger-to-postman check` prove, against the spec, that every
+positive case is valid and every negative case really contains a fault. They also find duplicate ids, unknown
+operations, misspelled special values, lost leading zeros and columns nothing uses.
+
+### Contract tests
+
+Every response is compared with the schema the spec documents for its status code. The report shows, per
+operation and status, each field with its type and rules, how many responses contained it, and every violation
+with what the spec says and what the API sent. Documented responses that never came back are listed too,
+because nothing is known about them.
+
+### Server errors and database leaks
+
+- **Server errors fail every check of the case**, whatever status was expected. A server error is a 5xx status,
+  or a body that reports one (`{"statusCode": 500}`, "Internal Server Error", a stack trace) behind another status.
+- **Database details in a response are a security fault** and fail the case even when the status is right: SQL and
+  driver errors, queries, connection strings and password hashes. The report says what kind of detail leaked, and
+  never repeats the leaked text.
+
+Both have their own section in the report, and both also apply to the split layout.
+
+### Split layout
+
+`--layout split` (MCP: `layout: "split"`) gives the separate positive and negative collections of version 2.
 
 ### How the tests decide pass/fail
 
@@ -53,6 +100,11 @@ response contract broken, auth not enforced, ...).
 
 ### Data safety
 
+- Actions on the whole system, recognised by their name (`POST /locks`, `/admin/reset`, `/backup/restore`...), do
+  not run unless `allowMutationOfExistingData=true`.
+- Where the client names a record (`PUT /collections/{name}`, or an id in a POST body), the suite uses a new name
+  starting with `stp_test_`. It never uses or deletes a record by a name it did not invent.
+- The single collection deletes everything it created after the last row, newest first.
 - Every request that can modify existing data (PUT, PATCH, DELETE, and POST to a
   path with a parameter such as `/orders/{id}/cancel`) only runs when **every
   resource in its path was created by the same run**, and the id actually used is
@@ -115,7 +167,9 @@ Try it without a client: `npx @modelcontextprotocol/inspector npx -y swagger-to-
 | `analyze_openapi` | no | Operations, parameters, auth schemes |
 | `validate_spec` | no | Schema validation (OpenAPI 3.0/3.1, Swagger 2.0; 3.2 against the 3.1 rules) |
 | `generate_tests` | yes | Full suite; see parameters below |
-| `verify_collection` | no | Script syntax, risky script APIs (`pm.sendRequest`, `eval`...), variable resolution, coverage |
+| `verify_collection` | no | Script syntax, risky script APIs (`pm.sendRequest`, `eval`...), variable resolution, coverage, and test data checks |
+| `sync_test_data` | yes | Columns for new variables, JSON file for the runner, data checks |
+| `report_results` | yes | HTML report and summary from Newman's JSON results |
 | `generate_bdd` | yes | Gherkin feature file(s) |
 
 All tools declare MCP annotations (`readOnlyHint`, `destructiveHint`) and an
@@ -125,8 +179,8 @@ All tools declare MCP annotations (`readOnlyHint`, `destructiveHint`) and an
 and `skip_deprecated`. Use them for large APIs: analyze first, then generate one tag or
 path at a time. `analyze_openapi` lists 75 operations per call (`limit`, `offset`).
 
-`generate_tests` parameters: `spec_path` (required), `output_dir`,
-`generate_data_file`, `data_format` (`csv`|`json`), `row_count`, `variables`
+`generate_tests` parameters: `spec_path` (required), `output_dir`, `layout`
+(`single`|`split`), `row_count`, `data_format` (`csv`|`json`), `variables`
 (object of environment overrides), `env_file`, `overwrite` (default **false**),
 `response_time_ms`.
 
@@ -158,20 +212,24 @@ appear in the conversation.
 ## Use as a CLI
 
 ```bash
-node generate.js swagger/restful_booker.json ./generated
-node generate.js ./api.yaml ./out --data-file csv --row-count 5 --bdd
-node generate.js ./api.yaml ./out --tag orders --method get,post
-node generate.js ./api.yaml ./out --variables '{"baseUrl":"https://staging.example.com"}'
-node generate.js ./api.yaml ./out --env-file ./existing_environment.json --no-overwrite
+npx -p swagger-to-postman-mcp swagger-to-postman ./api.yaml ./out --row-count 3
+npx -p swagger-to-postman-mcp swagger-to-postman --help
 ```
 
-Re-running into the same directory keeps values you already put in the
-environment file. Then:
+From a clone, use `node generate.js` instead of `swagger-to-postman`:
 
 ```bash
-npx newman run generated/Restful_Booker_Positive.postman_collection.json -e generated/Restful_Booker_environment.json
-npx newman run generated/Restful_Booker_Negative.postman_collection.json -e generated/Restful_Booker_environment.json
+node generate.js swagger/restful_booker.json ./generated
+npx newman run generated/Restful_Booker.postman_collection.json -e generated/Restful_Booker_environment.json \
+  -d generated/Restful_Booker_test_data.json -r cli,json --reporter-json-export results.json
+node generate.js report results.json generated/Restful_Booker_test_data.json
+
+# after editing the workbook or adding a {{variable}}
+node generate.js sync generated/Restful_Booker.postman_collection.json generated/Restful_Booker_test_data.xlsx \
+  --env generated/Restful_Booker_environment.json --spec swagger/restful_booker.json
 ```
+
+`results.json` holds full requests and responses, including credentials. Share the report, not that file.
 
 ---
 
@@ -191,7 +249,17 @@ src/core/                    shared logic
   paths.js                   allowed-roots file access policy
   filter.js                  selection by tag, path and method
   body-validator.js          checks valid and faulty bodies against the schema
+  server-error.js            recognises server errors and database leaks
   escape.js                  JS / HTML / Markdown / Gherkin escaping
+src/cases/                   the single, data-driven collection
+  case-generator.js          scenarios -> rows, and the configuration of each request
+  runtime.js                 the collection's scripts, as testable functions
+  cells.js                   how a value is written in a cell
+  collection.js              builds the collection
+  data-file.js               Excel, JSON and CSV files; merging
+  check.js, sync.js          data checks and new variables
+  contracts.js, report.js    contract comparison and HTML reports
+src/core/xlsx.js             small Excel reader and writer
 src/parsers/openapi-parser.js  @apidevtools/swagger-parser + Swagger 2.0 normalization
 src/generators/              positive, negative, data file, BDD, tech spec, HTML, README
 src/validators/              variable, coverage and script checkers
@@ -215,8 +283,26 @@ branch, it publishes Allure results to the `ci-results` branch.
 `test/allure-reporter.js` is a small reporter that writes those results from
 `node:test`, with no extra dependency.
 
+## Tried against real servers
+
+Besides the mocks in this repo, version 3 was run against the real server software of four open-source APIs,
+each started locally:
+
+| API | Requests | Cases | Ran | Passed | Server errors found |
+|---|---|---|---|---|---|
+| Restful Booker | 7 | 49 | 49 | 7 | 10 |
+| Qdrant 1.12.5 | 71 | 272 | 251 | 209 | 2 |
+| Meilisearch 1.15.2 | 111 | 436 | 417 | 332 | 0 |
+| Gitea 1.22.6 | 404 | 1,819 | 1,391 | 924 | 14 |
+
+Every check on every server error failed, as it should. Failed cases are differences between a spec and its server;
+many need better test data than a spec can give, which is what the workbook is for.
+
 ## Known limitations
 
+- Postman cannot change files on disk: run sync after adding a variable or editing the workbook.
+- Sync rewrites the workbook when it adds columns. Values and extra sheets are kept; your own colours,
+  formulas and charts are not (a `_backup.xlsx` copy is made first).
 - BDD output is specification-level Gherkin; no step definitions are generated.
 - If a broken API wrongly accepts an invalid POST from the negative suite, the
   record it creates is not cleaned up (the test still fails).
@@ -224,10 +310,10 @@ branch, it publishes Allure results to the `ci-results` branch.
   them (generation warns otherwise).
 - Non-JSON, non-form request bodies (XML, plain text) are sent as the spec's
   example text, without field-level negative tests.
-- POST "actions" on a collection path without a parameter (e.g.
-  `POST /orders/bulk-delete`, `POST /admin/reset`) look like creates and are not
-  guarded. Review such operations before running the positive suite against
-  shared data.
+- System-wide actions are recognised by name only. An action with an unusual name
+  (e.g. `POST /maintenance`) looks like a create and is not guarded. Review such
+  operations before running a suite against shared data.
+- Database leaks are recognised by known wording, so an unusual message can be missed.
 - Path parameters whose collection has no create or list endpoint are read from
   the environment; update/delete on those resources are skipped unless
   `allowMutationOfExistingData=true`.

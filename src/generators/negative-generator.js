@@ -108,7 +108,8 @@ export class NegativeTestGenerator extends SuiteBuilder {
           pathOverrides: { [paramName]: invalid }, exclude: [paramName],
         }));
       }
-      const missing = this.nonExistentIdValue(param);
+      // A PUT that creates accepts any new id, so "non-existent" is not a fault there
+      const missing = this.plan.bindingCreatedBy(endpoint)?.clientId ? null : this.nonExistentIdValue(param);
       if (missing !== null) {
         tests.push(this.negativeItem(endpoint, 'nonExistentId', `non-existent "${paramName}"`, {
           pathOverrides: { [paramName]: missing }, exclude: [paramName],
@@ -116,7 +117,8 @@ export class NegativeTestGenerator extends SuiteBuilder {
       }
     }
 
-    if (this.auth.requiresAuth(endpoint)) {
+    // Without a declared scheme no request carries credentials, so there is nothing to leave out
+    if (this.auth.requiresAuth(endpoint) && this.auth.sendsAuth(endpoint)) {
       tests.push(this.negativeItem(endpoint, 'noAuth', 'no credentials', { omitAuth: true }));
     }
     return tests;

@@ -5,6 +5,7 @@
 import AjvModule from 'ajv';
 import addFormatsModule from 'ajv-formats';
 import { toJsonSchema, generateExample } from './schema.js';
+import { isFormBody } from './request.js';
 
 const Ajv = AjvModule.default || AjvModule;
 const addFormats = addFormatsModule.default || addFormatsModule;
@@ -15,7 +16,7 @@ function validatorFor(endpoint) {
     let validate = null;
     try {
       // Form fields arrive as text, so "true" is a fine value for a boolean form field.
-      const coerceTypes = !/json/i.test(endpoint.requestBody.contentType);
+      const coerceTypes = /json/i.test(endpoint.requestBody.contentType) ? false : 'array';
       const ajv = new Ajv({ strict: false, logger: false, unicodeRegExp: false, validateSchema: false, coerceTypes });
       addFormats(ajv);
       validate = ajv.compile(toJsonSchema(endpoint.requestBody.schema, { mode: 'request' }));
@@ -47,7 +48,7 @@ export function repairExamples(apiSpec) {
   const warnings = [];
   for (const endpoint of apiSpec.endpoints) {
     const body = endpoint.requestBody;
-    if (!body || !/json/i.test(body.contentType)) continue;
+    if (!body || !(/json/i.test(body.contentType) || isFormBody(body))) continue;
     const problem = bodyProblem(endpoint, body.example);
     if (!problem) continue;
     const replacement = [{}, { ignoreExamples: true }]
