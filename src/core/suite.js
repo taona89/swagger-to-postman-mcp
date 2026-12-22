@@ -17,6 +17,10 @@ import { ScriptChecker } from '../validators/script-checker.js';
 import { buildEnvironment, readEnvironmentValues } from './environment.js';
 import { sanitizeFilename } from './endpoints.js';
 import { isOpaqueBody } from './request.js';
+import { filterSpec } from './filter.js';
+import { repairExamples } from './body-validator.js';
+
+const LARGE_COLLECTION_BYTES = 20 * 1024 * 1024;
 
 export class OverwriteError extends Error {}
 
@@ -86,14 +90,16 @@ function suiteWarnings(apiSpec, positiveGenerator, dataFormat) {
  * @param {boolean} [options.overwrite=true]
  * @param {boolean} [options.bdd=false] also write a single BDD feature file
  * @param {number} [options.responseTimeMs=5000]
+ * @param {object} [options.filters] { tags, paths, methods, skipDeprecated }: generate for these operations only
  */
 export async function generateSuite(options) {
   const {
     specPath, dataFormat = null, rowCount = 3, variables = {}, envFile = null,
-    overwrite = true, bdd = false, responseTimeMs = 5000,
+    overwrite = true, bdd = false, responseTimeMs = 5000, filters = {},
   } = options;
   const outputDir = path.resolve(options.outputDir || './generated');
-  const apiSpec = await new OpenAPIParser().parse(specPath);
+  const apiSpec = filterSpec(await new OpenAPIParser().parse(specPath), filters);
+  const exampleWarnings = repairExamples(apiSpec);
   const baseName = sanitizeFilename(apiSpec.info.title);
   const names = {
     positive: `${baseName}_Positive.postman_collection.json`,
@@ -133,6 +139,14 @@ export async function generateSuite(options) {
     [names.report, HTMLReportGenerator.generate(apiSpec, positive, negative, { coverage: verification.coverage, specGaps })],
   ]);
 
+  const warnings = [...exampleWarnings, ...suiteWarnings(apiSpec, positiveGenerator, dataFormat)];
+  for (const name of [names.positive, names.negative]) {
+    const bytes = Buffer.byteLength(contents.get(name));
+    if (bytes > LARGE_COLLECTION_BYTES) {
+      warnings.unshift(`${name} is ${Math.round(bytes / 1024 / 1024)} MB, which Postman may struggle to open: generate a smaller suite by tag or path.`);
+    }
+  }
+
   let dataFile = null;
   let dataRows = 0;
   if (dataFormat) {
@@ -146,7 +160,7 @@ export async function generateSuite(options) {
     contents.set(dataFile, dataFormat === 'csv' ? generator.toCSV(rows) : generator.toJSON(rows));
   }
   if (bdd) contents.set(`${baseName}_BDD.feature`, new BDDGenerator(apiSpec).generateSingleFile());
-  contents.set(names.readme, generateSuiteReadme({ apiSpec, files: names, dataFile, specGaps }));
+  contents.set(names.readme, generateSuiteReadme({ apiSpec, files: names, dataFile, specGaps, warnings }));
 
   const files = await writeAll(outputDir, contents, overwrite);
   const countRequests = collection => {
@@ -170,13 +184,13 @@ export async function generateSuite(options) {
     },
     verification,
     specGaps,
-    warnings: suiteWarnings(apiSpec, positiveGenerator, dataFormat),
+    warnings,
   };
 }
 
 /** Generate BDD feature file(s). */
-export async function generateBdd({ specPath, outputDir, singleFile = true, overwrite = true }) {
-  const apiSpec = await new OpenAPIParser().parse(specPath);
+export async function generateBdd({ specPath, outputDir, singleFile = true, overwrite = true, filters = {} }) {
+  const apiSpec = filterSpec(await new OpenAPIParser().parse(specPath), filters);
   const generator = new BDDGenerator(apiSpec);
   const contents = singleFile
     ? new Map([[`${sanitizeFilename(apiSpec.info.title)}_BDD.feature`, generator.generateSingleFile()]])

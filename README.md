@@ -3,7 +3,7 @@
 ![Node.js](https://img.shields.io/badge/Node.js-22%2B-339933?logo=node.js&logoColor=white)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 ![MCP](https://img.shields.io/badge/MCP-Model%20Context%20Protocol-blueviolet)
-![OpenAPI](https://img.shields.io/badge/OpenAPI-3.0%20%7C%203.1%20%7C%20Swagger%202.0-85EA2D?logo=swagger&logoColor=white)
+![OpenAPI](https://img.shields.io/badge/OpenAPI-3.0%20%7C%203.1%20%7C%203.2%20%7C%20Swagger%202.0-85EA2D?logo=swagger&logoColor=white)
 
 > An MCP server and CLI that turn an OpenAPI / Swagger spec into runnable Postman
 > suites: positive tests with response-schema contract checks, negative tests with
@@ -23,7 +23,7 @@ response contract broken, auth not enforced, ...).
 | Output | Contents |
 |--------|----------|
 | `*_Positive.postman_collection.json` | One request per operation. Status code asserted against **all documented 2xx codes**; JSON body validated with `pm.response.to.have.jsonSchema()` against the documented schema; response-time threshold. CRUD chaining: create → read → update → delete on the resource the run created. |
-| `*_Negative.postman_collection.json` | Per operation: missing required field (each, except readOnly), wrong type (each property, up to 25 per operation), empty string (only where the schema forbids it), malformed JSON, invalid id format, non-existent id (only when a guaranteed-unused id exists), no credentials (only where auth is required). Disposable test data is created in setup and deleted in teardown. |
+| `*_Negative.postman_collection.json` | Per operation: missing required field (each, except readOnly), wrong type (each property, up to 25 per operation), empty string (only where the schema forbids it), value outside the documented limits (allowed values, range, length, pattern), missing required query parameter, malformed JSON, invalid id format, non-existent id (only when a guaranteed-unused id exists), no credentials (only where auth is required). Disposable test data is created in setup and deleted in teardown. |
 | `*_environment.json` | `baseUrl`, credentials (marked `secret`), and values for path parameters that cannot be chained. |
 | `*_iteration_data.{csv,json}` | Optional. Rows for every request-body field, in columns named `body.<field>` (nested fields as `body.a.b`, so they never shadow variables like `{{username}}`); the positive suite becomes data-driven and restores JSON types. |
 | `*_BDD.feature` | Optional. Gherkin scenarios using the same status oracles as the Postman suites (specification-level, no step definitions). |
@@ -37,7 +37,7 @@ response contract broken, auth not enforced, ...).
 
   | Scenario | Acceptable codes |
   |----------|-----------------|
-  | missing field / wrong type / empty value | 400, 422 |
+  | missing field or query parameter / wrong type / empty value / outside limits | 400, 422 |
   | malformed JSON | 400 |
   | invalid id format | 400, 404, 422 |
   | non-existent id | 404, 410 |
@@ -45,6 +45,8 @@ response contract broken, auth not enforced, ...).
 
   If the spec documents none of them, the conventional codes are asserted and the
   operation is listed as a **spec gap** (tool result, README, HTML report).
+- **Faults are checked:** a faulty body that the documented schema would accept is
+  dropped, because a correct API would accept it too.
 - **Contract:** the documented schema of whichever status code came back, converted
   to a JSON Schema the Postman sandbox (Ajv 6) accepts (`nullable`, boolean
   `exclusiveMinimum`, OpenAPI-only formats and keywords handled).
@@ -111,13 +113,17 @@ Try it without a client: `npx @modelcontextprotocol/inspector npx -y swagger-to-
 |------|:---:|-------------|
 | `list_swagger_files` | no | Specs in this repo's `swagger/` directory |
 | `analyze_openapi` | no | Operations, parameters, auth schemes |
-| `validate_spec` | no | Schema validation (OpenAPI 3.0/3.1, Swagger 2.0) |
+| `validate_spec` | no | Schema validation (OpenAPI 3.0/3.1, Swagger 2.0; 3.2 against the 3.1 rules) |
 | `generate_tests` | yes | Full suite; see parameters below |
 | `verify_collection` | no | Script syntax, risky script APIs (`pm.sendRequest`, `eval`...), variable resolution, coverage |
 | `generate_bdd` | yes | Gherkin feature file(s) |
 
 All tools declare MCP annotations (`readOnlyHint`, `destructiveHint`) and an
 `outputSchema`; results are returned as `structuredContent`.
+
+`analyze_openapi`, `generate_tests` and `generate_bdd` accept `tags`, `paths`, `methods`
+and `skip_deprecated`. Use them for large APIs: analyze first, then generate one tag or
+path at a time. `analyze_openapi` lists 75 operations per call (`limit`, `offset`).
 
 `generate_tests` parameters: `spec_path` (required), `output_dir`,
 `generate_data_file`, `data_format` (`csv`|`json`), `row_count`, `variables`
@@ -129,9 +135,9 @@ All tools declare MCP annotations (`readOnlyHint`, `destructiveHint`) and an
 Tool arguments are chosen by a language model, which can be influenced by text
 inside the specs it reads. The server therefore:
 
-- only reads and writes inside **allowed roots**: the client's MCP roots, this
-  project directory, and the directories in `SWAGGER_MCP_ALLOWED_DIRS`
-  (separated by `;` on Windows, `:` elsewhere). Paths are checked lexically
+- only reads and writes inside **allowed roots**: the client's MCP roots, the
+  directories in `SWAGGER_MCP_ALLOWED_DIRS` (separated by `;` on Windows, `:`
+  elsewhere), and this project directory. Paths are checked lexically
   first (so UNC paths never trigger network lookups), then again after
   resolving symlinks and junctions. Relative paths resolve against the first
   root (the client's workspace when it provides roots).
@@ -154,6 +160,7 @@ appear in the conversation.
 ```bash
 node generate.js swagger/restful_booker.json ./generated
 node generate.js ./api.yaml ./out --data-file csv --row-count 5 --bdd
+node generate.js ./api.yaml ./out --tag orders --method get,post
 node generate.js ./api.yaml ./out --variables '{"baseUrl":"https://staging.example.com"}'
 node generate.js ./api.yaml ./out --env-file ./existing_environment.json --no-overwrite
 ```
@@ -182,13 +189,15 @@ src/core/                    shared logic
   request.js                 Postman request/URL/body builders
   environment.js             environment builder, variable scanning
   paths.js                   allowed-roots file access policy
+  filter.js                  selection by tag, path and method
+  body-validator.js          checks valid and faulty bodies against the schema
   escape.js                  JS / HTML / Markdown / Gherkin escaping
 src/parsers/openapi-parser.js  @apidevtools/swagger-parser + Swagger 2.0 normalization
 src/generators/              positive, negative, data file, BDD, tech spec, HTML, README
 src/validators/              variable, coverage and script checkers
 test/                        unit, CLI, MCP-protocol and Newman integration tests
 test/allure-reporter.js      writes Allure results from node:test
-test/fixtures/restful-booker-mock.js  spec-compliant mock with switchable defects
+test/fixtures/*-mock.js  spec-compliant mocks with switchable defects
 ```
 
 ## Development
@@ -223,7 +232,8 @@ branch, it publishes Allure results to the `ci-results` branch.
   the environment; update/delete on those resources are skipped unless
   `allowMutationOfExistingData=true`.
 - Examples use the first `oneOf`/`anyOf` branch; field-level negative tests cover
-  JSON object bodies only.
+  top-level fields of JSON objects and form bodies (nested fields are not covered).
+- OpenAPI 3.2 features that 3.1 lacks, such as the `QUERY` method, are ignored.
 - Formats the Postman sandbox does not know (e.g. `int32`, `byte`) are not
   enforced by the contract checks.
 

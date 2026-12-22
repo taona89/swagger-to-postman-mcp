@@ -1,6 +1,7 @@
 import SwaggerParser from '@apidevtools/swagger-parser';
 import fs from 'node:fs';
 import path from 'node:path';
+import yaml from 'js-yaml';
 import { fileURLToPath } from 'node:url';
 import { OpenAPIWrapper } from '../utils/openapi-wrapper.js';
 import { generateExample } from '../core/schema.js';
@@ -44,6 +45,17 @@ function refOptions(baseDir) {
     },
     dereference: { circular: true },
   };
+}
+
+/** OpenAPI 3.2+ keeps the 3.1 structure used here, but swagger-parser rejects the version number. */
+function newerVersion(error) {
+  return /Unsupported OpenAPI version: (3\.[2-9]\d*(?:\.\d+)?)/.exec(error?.message)?.[1] ?? null;
+}
+
+function readAs31(basePath, api) {
+  const document = api ? structuredClone(api) : yaml.load(fs.readFileSync(basePath, 'utf8'), { schema: yaml.JSON_SCHEMA });
+  document.openapi = '3.1.1';
+  return document;
 }
 
 function pickMediaType(content) {
@@ -91,9 +103,18 @@ export class OpenAPIParser {
   async validate(input) {
     const { basePath, api } = await this.load(input);
     try {
-      const source = api ? structuredClone(api) : basePath;
-      const validated = await SwaggerParser.validate(basePath, source, refOptions(path.dirname(basePath)));
-      return { valid: true, errors: [], info: validated.info || {} };
+      const check = source => SwaggerParser.validate(basePath, source, refOptions(path.dirname(basePath)));
+      let note;
+      const validated = await check(api ? structuredClone(api) : basePath).catch(error => {
+        const version = newerVersion(error);
+        if (!version) throw error;
+        note = `OpenAPI ${version} was checked against the 3.1 rules; features new in ${version} are not covered.`;
+        return check(readAs31(basePath, api)).catch(inner => {
+          inner.message = `${note}\n${inner.message}`;
+          throw inner;
+        });
+      });
+      return { valid: true, errors: [], info: validated.info || {}, ...(note ? { note } : {}) };
     } catch (error) {
       const errors = String(error.message || error)
         .split('\n')
@@ -106,16 +127,24 @@ export class OpenAPIParser {
 
   async parse(input) {
     let api;
+    let version = null;
     try {
       const { basePath, api: loaded } = await this.load(input);
-      api = await SwaggerParser.dereference(basePath, loaded ?? basePath, refOptions(path.dirname(basePath)));
+      const dereference = source => SwaggerParser.dereference(basePath, source, refOptions(path.dirname(basePath)));
+      api = await dereference(loaded ?? basePath).catch(error => {
+        version = newerVersion(error);
+        if (!version) throw error;
+        return dereference(readAs31(basePath, loaded));
+      });
     } catch (error) {
       const hint = /resolve \$ref/i.test(error.message)
         ? ' (external $refs are only followed for files inside the spec\'s folder; http(s) refs are never fetched)'
         : '';
       throw new Error(`Failed to parse OpenAPI spec: ${error.message}${hint}`);
     }
-    return this.normalize(api);
+    const model = this.normalize(api);
+    if (version) model.specVersion = `openapi-${version}`;
+    return model;
   }
 
   normalize(api) {
@@ -140,7 +169,8 @@ export class OpenAPIParser {
           operationId: operation.operationId || `${method}_${routePath}`.replace(/[^a-z0-9_]/gi, '_'),
           summary: operation.summary || '',
           description: operation.description || '',
-          tags: Array.isArray(operation.tags) ? operation.tags : [],
+          tags: Array.isArray(operation.tags) ? operation.tags.map(String) : [],
+          deprecated: operation.deprecated === true,
           parameters: rawParams
             .filter(p => !['body', 'formData'].includes(p.in))
             .map(p => this.normalizeParameter(p, swagger2)),
@@ -183,12 +213,15 @@ export class OpenAPIParser {
   }
 
   normalizeParameter(param, swagger2) {
-    let schema = param.schema;
+    const jsonContent = param.content?.[pickMediaType(param.content)];
+    let schema = param.schema ?? jsonContent?.schema;
     if (!schema && swagger2) {
       schema = Object.fromEntries(PARAM_SCHEMA_KEYS.filter(k => param[k] !== undefined).map(k => [k, param[k]]));
     }
     schema = schema || {};
-    const example = param.example ?? param['x-example'] ?? firstExample(param.examples) ?? schema.example;
+    const example = param.example ?? param['x-example'] ?? firstExample(param.examples)
+      ?? jsonContent?.example ?? firstExample(jsonContent?.examples) ?? schema.example;
+    const style = param.style || (['query', 'cookie'].includes(param.in) ? 'form' : 'simple');
     return {
       name: param.name,
       in: param.in,
@@ -196,6 +229,9 @@ export class OpenAPIParser {
       schema,
       description: param.description || '',
       example,
+      serialization: swagger2
+        ? { style: { ssv: 'spaceDelimited', pipes: 'pipeDelimited' }[param.collectionFormat] || 'form', explode: param.collectionFormat === 'multi' }
+        : { style, explode: param.explode ?? style === 'form', json: !!jsonContent },
     };
   }
 
@@ -208,7 +244,7 @@ export class OpenAPIParser {
     const schema = media.schema || {};
     const specExample = media.example ?? firstExample(media.examples);
     const example = specExample ?? generateExample(schema, { mode: 'request' });
-    return { required: !!body.required, contentType, schema, example, exampleFromSpec: specExample !== undefined };
+    return { required: !!body.required, contentType, schema, example, exampleFromSpec: specExample !== undefined, encoding: media.encoding || {} };
   }
 
   swagger2RequestBody(params, operation, api) {

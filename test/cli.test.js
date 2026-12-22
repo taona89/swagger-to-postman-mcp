@@ -66,3 +66,10 @@ test('CLI rejects unknown options and bad values', () => {
   assert.match(cli([BOOKER_SPEC, '--data-file', 'xml']).stderr, /Invalid --data-file/);
   assert.equal(cli(['--help']).status, 0);
 });
+
+test('CLI filters by path and method', async () => {
+  const out = await tempDir('stp-cli-');
+  const run = cli([BOOKER_SPEC, out, '--path', '/booking', '--method', 'get']);
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, / - 3 operations/); // two GETs plus the endpoint that issues the token
+});

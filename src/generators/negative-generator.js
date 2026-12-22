@@ -1,8 +1,12 @@
 import {
   categorizeEndpoints, negativeExpectation, NEGATIVE_SCENARIOS, BODY_METHODS, codesLabel, pathSegments,
+  WRITE_METHODS, isPathParamSegment, documentedErrorCodes,
 } from '../core/endpoints.js';
-import { buildRequest } from '../core/request.js';
-import { flattenSchema, schemaType, wrongTypeValue, forbidsEmptyString } from '../core/schema.js';
+import { buildRequest, isFormBody } from '../core/request.js';
+import {
+  flattenSchema, schemaType, wrongTypeValue, forbidsEmptyString, limitViolations, setOwn, WRONG_TYPE_FALLBACKS,
+} from '../core/schema.js';
+import { bodyProblem } from '../core/body-validator.js';
 import { SuiteBuilder, depth } from './suite-builder.js';
 import { TestScriptGenerator } from './test-script-generator.js';
 
@@ -83,41 +87,22 @@ export class NegativeTestGenerator extends SuiteBuilder {
     const body = endpoint.requestBody;
     const jsonBody = body && /json/i.test(body.contentType);
 
-    if (BODY_METHODS.includes(endpoint.method) && jsonBody) {
-      const schema = flattenSchema(body.schema);
-      const example = body.example;
-      if (schemaType(schema) === 'object' && example && typeof example === 'object' && !Array.isArray(example)) {
-        for (const field of schema.required || []) {
-          // A readOnly field is never sent by clients, so omitting it is not a fault.
-          if (schema.properties?.[field]?.readOnly) continue;
-          const value = structuredClone(example);
-          delete value[field];
-          tests.push(this.negativeItem(endpoint, 'missingField', `missing required field "${field}"`, { body: value }));
-        }
-        for (const [field, prop] of Object.entries(schema.properties || {}).slice(0, MAX_FIELD_TESTS)) {
-          if (prop?.readOnly) continue;
-          const wrong = wrongTypeValue(prop);
-          if (wrong === undefined) continue;
-          tests.push(this.negativeItem(endpoint, 'wrongType', `"${field}" has the wrong type (${schemaType(prop)} expected)`, {
-            body: { ...structuredClone(example), [field]: wrong },
-          }));
-        }
-        for (const [field, prop] of Object.entries(schema.properties || {}).slice(0, MAX_FIELD_TESTS)) {
-          if (prop?.readOnly || !forbidsEmptyString(prop)) continue;
-          tests.push(this.negativeItem(endpoint, 'emptyValue', `"${field}" is an empty string`, {
-            body: { ...structuredClone(example), [field]: '' },
-          }));
-        }
-      }
-      tests.push(this.negativeItem(endpoint, 'malformedJson', 'malformed JSON body', { rawBody: '{ "malformed": ' }));
+    if (BODY_METHODS.includes(endpoint.method) && body) {
+      if (jsonBody || isFormBody(body)) tests.push(...this.fieldTests(endpoint, jsonBody));
+      if (jsonBody) tests.push(this.negativeItem(endpoint, 'malformedJson', 'malformed JSON body', { rawBody: '{ "malformed": ' }));
     }
 
-    const itemBinding = this.plan.itemBinding(endpoint);
-    if (itemBinding) {
-      const paramName = pathSegments(endpoint.path).at(-1).slice(1, -1);
+    const requiredQuery = endpoint.parameters.filter(p => p.in === 'query' && p.required && p.schema?.default === undefined);
+    for (const param of requiredQuery.slice(0, MAX_FIELD_TESTS)) {
+      tests.push(this.negativeItem(endpoint, 'missingQuery', `missing required query parameter "${param.name}"`, { omitQuery: param.name }));
+    }
+
+    const target = this.targetParam(endpoint);
+    if (target) {
+      const { name: paramName, isItem } = target;
       const param = endpoint.parameters.find(p => p.in === 'path' && p.name === paramName);
-      // The fake id replaces the item parameter; parent resources must still be owned.
-      const invalid = this.invalidIdValue(param);
+      // The fake id replaces this parameter; the other resources in the path must still be owned.
+      const invalid = isItem ? this.invalidIdValue(param) : null;
       if (invalid !== null) {
         tests.push(this.negativeItem(endpoint, 'invalidId', `invalid "${paramName}" format (${invalid})`, {
           pathOverrides: { [paramName]: invalid }, exclude: [paramName],
@@ -138,10 +123,68 @@ export class NegativeTestGenerator extends SuiteBuilder {
   }
 
   /**
+   * Path parameter to replace with a fake id: the item an operation acts on, or
+   * the parent of an action such as POST /orders/{id}/cancel. An action only
+   * qualifies when it documents 404, because otherwise the right answer is unclear.
+   */
+  targetParam(endpoint) {
+    const segments = pathSegments(endpoint.path);
+    if (this.plan.itemBinding(endpoint)) return { name: segments.at(-1).slice(1, -1), isItem: true };
+    if (!WRITE_METHODS.includes(endpoint.method) || !documentedErrorCodes(endpoint).includes(404)) return null;
+    const parent = segments.filter(isPathParamSegment).at(-1);
+    return parent ? { name: parent.slice(1, -1), isItem: false } : null;
+  }
+
+  /**
+   * One test per faulty body field. A body that turns out to satisfy the schema
+   * anyway (e.g. a field that is only required in one anyOf branch) is dropped:
+   * a correct API would accept it.
+   */
+  fieldTests(endpoint, jsonBody) {
+    const tests = [];
+    const { schema: bodySchema, example } = endpoint.requestBody;
+    const schema = flattenSchema(bodySchema);
+    if (schemaType(schema) !== 'object' || !example || typeof example !== 'object' || Array.isArray(example)) return tests;
+    const fields = Object.entries(schema.properties || {}).filter(([, prop]) => !prop?.readOnly).slice(0, MAX_FIELD_TESTS);
+    const withField = (field, value) => setOwn(structuredClone(example), field, value);
+
+    for (const field of schema.required || []) {
+      // A readOnly field is never sent by clients, so omitting it is not a fault.
+      if (schema.properties?.[field]?.readOnly) continue;
+      const value = structuredClone(example);
+      delete value[field];
+      if (bodyProblem(endpoint, value) === null) continue;
+      tests.push(this.negativeItem(endpoint, 'missingField', `missing required field "${field}"`, { body: value }));
+    }
+    for (const [field, prop] of fields) {
+      const type = schemaType(prop);
+      // Form fields are always text, so only non-text fields can have the wrong type.
+      if (!jsonBody && !['integer', 'number', 'boolean'].includes(type)) continue;
+      const first = wrongTypeValue(prop);
+      if (first === undefined) continue;
+      const wrong = [first, ...(jsonBody ? WRONG_TYPE_FALLBACKS : [])].find(v => bodyProblem(endpoint, withField(field, v)) !== null);
+      if (wrong === undefined) continue;
+      tests.push(this.negativeItem(endpoint, 'wrongType', `"${field}" has the wrong type (${type} expected)`, { body: withField(field, wrong) }));
+    }
+    for (const [field, prop] of fields) {
+      if (!forbidsEmptyString(prop) || bodyProblem(endpoint, withField(field, '')) === null) continue;
+      tests.push(this.negativeItem(endpoint, 'emptyValue', `"${field}" is an empty string`, { body: withField(field, '') }));
+    }
+    fields
+      .flatMap(([field, prop]) => limitViolations(prop).map(v => ({ field, ...v })))
+      .filter(({ field, value }) => bodyProblem(endpoint, withField(field, value)))
+      .slice(0, MAX_FIELD_TESTS)
+      .forEach(({ field, value, rule }) => {
+        tests.push(this.negativeItem(endpoint, 'outsideLimits', `"${field}" ${rule}`, { body: withField(field, value) }));
+      });
+    return tests;
+  }
+
+  /**
    * @param {object} endpoint
    * @param {string} scenario key of NEGATIVE_SCENARIOS
    * @param {string} detail human description of the single fault
-   * @param {object} options body | rawBody | pathOverrides | omitAuth | exclude (params replaced by fake values)
+   * @param {object} options body | rawBody | pathOverrides | omitQuery | omitAuth | exclude (params replaced by fake values)
    */
   negativeItem(endpoint, scenario, detail, options = {}) {
     const expectation = negativeExpectation(endpoint, scenario);
