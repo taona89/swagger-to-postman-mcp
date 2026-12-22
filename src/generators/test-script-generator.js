@@ -49,7 +49,8 @@ function contractChecks(contract, label) {
   return [
     '',
     `const DOCUMENTED_RESPONSES = ${js(contract)};`,
-    'const documented = DOCUMENTED_RESPONSES[String(pm.response.code)];',
+    'const status = String(pm.response.code);',
+    'const documented = DOCUMENTED_RESPONSES[status] || DOCUMENTED_RESPONSES[status.charAt(0) + "XX"];',
     'if (documented && documented.json) {',
     `    pm.test(${js(`[CONTRACT] ${label} Content-Type is JSON`)}, function () {`,
     '        pm.expect(pm.response.headers.get("Content-Type") || "").to.include("json");',

@@ -3,7 +3,7 @@
  */
 import { mdCode, oneLine } from '../core/escape.js';
 
-export function generateSuiteReadme({ apiSpec, files, dataFile, specGaps = [] }) {
+export function generateSuiteReadme({ apiSpec, files, dataFile, specGaps = [], warnings = [] }) {
   const data = dataFile ? ` \\\n  --iteration-data "${dataFile}"` : '';
   return `# ${oneLine(apiSpec.info.title)} - Test Suite
 
@@ -50,6 +50,10 @@ These scenarios have no documented status code; the tests assert the
 HTTP-conventional codes instead:
 
 ${specGaps.map(g => `- ${mdCode(g.operation)} - ${g.scenario} (asserting ${g.assertedCodes.join('/')})`).join('\n')}
+` : ''}${warnings.length > 0 ? `
+## Review before running
+
+${warnings.map(w => `- ${oneLine(w)}`).join('\n')}
 ` : ''}
 ## Operations
 

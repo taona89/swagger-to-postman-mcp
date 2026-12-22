@@ -1,0 +1,67 @@
+openapi: 3.0.3
+info: {title: Orders Demo, version: 1.0.0}
+tags: [{name: orders}, {name: subscriptions}]
+servers: [{url: 'http://localhost:4010'}]
+components:
+  securitySchemes: {bearer: {type: http, scheme: bearer}}
+  schemas:
+    Err: {type: object, properties: {message: {type: string}}}
+    OrderIn:
+      type: object
+      required: [sku, quantity, channel]
+      properties:
+        sku: {type: string, minLength: 3, maxLength: 12}
+        quantity: {type: integer, minimum: 1, maximum: 99}
+        channel: {type: string, enum: [web, store]}
+        phone: {type: string, pattern: '^\+[0-9]{8,12}$'}
+        price: {type: number, minimum: 0, exclusiveMinimum: true}
+        ref: {anyOf: [{type: string}, {type: integer}]}
+    Order: {allOf: [{$ref: '#/components/schemas/OrderIn'}, {type: object, required: [id], properties: {id: {type: integer, readOnly: true}}}]}
+security: [{bearer: []}]
+paths:
+  /orders:
+    get:
+      tags: [orders]
+      parameters:
+        - {name: region, in: query, required: true, schema: {type: string, enum: [za, uk]}}
+        - {name: status, in: query, required: true, schema: {type: array, items: {type: string}}, example: [open, paid]}
+        - {name: filter, in: query, required: true, style: deepObject, explode: true, schema: {type: object, properties: {min: {type: integer, example: 5}}}}
+        - {name: since, in: query, required: true, content: {application/json: {schema: {type: object, properties: {year: {type: integer, example: 2026}}}}}}
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Order'}}}}}
+        '4XX': {description: bad, content: {application/json: {schema: {$ref: '#/components/schemas/Err'}}}}
+    post:
+      tags: [orders]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/OrderIn'}}}}
+      responses:
+        '201': {description: made, content: {application/json: {schema: {$ref: '#/components/schemas/Order'}}}}
+        '400': {description: bad, content: {application/json: {schema: {$ref: '#/components/schemas/Err'}}}}
+        '401': {description: no auth}
+        '422': {description: bad, content: {application/json: {schema: {$ref: '#/components/schemas/Err'}}}}
+  /orders/{orderId}:
+    parameters: [{name: orderId, in: path, required: true, schema: {type: integer}}]
+    get:
+      tags: [orders]
+      responses:
+        '200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/Order'}}}}
+        '404': {description: none}
+        '422': {description: bad}
+    delete:
+      tags: [orders]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [reason], properties: {reason: {type: string}}}}}}
+      responses: {'204': {description: gone}, '404': {description: none}, '422': {description: bad}}
+  /orders/{orderId}/cancel:
+    parameters: [{name: orderId, in: path, required: true, schema: {type: integer}}]
+    post:
+      tags: [orders]
+      responses: {'200': {description: ok}, '404': {description: none}}
+  /subscriptions:
+    post:
+      tags: [subscriptions]
+      deprecated: true
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: {type: object, required: [email, plan], properties: {email: {type: string, format: email}, plan: {type: string, enum: [free, pro]}, tags: {type: array, items: {type: string}, example: [a, b]}}}
+      responses: {'201': {description: made}, '422': {description: bad}, '401': {description: no}}

@@ -1,6 +1,6 @@
 {
   "name": "swagger-to-postman-mcp",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "mcpName": "io.github.taona89/swagger-to-postman-mcp",
   "description": "MCP server and CLI that generate Postman test suites (positive, negative, contract, data-driven) from OpenAPI 3.x and Swagger 2.0 specs",
   "homepage": "https://github.com/taona89/swagger-to-postman-mcp#readme",
@@ -37,6 +37,8 @@
   "dependencies": {
     "@apidevtools/swagger-parser": "^10.1.1",
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1",
     "js-yaml": "^4.1.0",
     "randexp": "^0.5.3",
     "zod": "^4.6.7"

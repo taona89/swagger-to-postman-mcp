@@ -130,3 +130,30 @@ test('client roots are honoured and relative paths resolve against them', async 
     await rooted.close();
   }
 });
+
+test('large specs give small, pageable results', async () => {
+  const paths = {};
+  for (let i = 0; i < 600; i++) {
+    paths[`/r${i}/{id}`] = { delete: { tags: [`t${i % 3}`], parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }], responses: { 204: { description: 'gone' } } } };
+  }
+  const file = await writeJson(path.join(workspace, 'large.json'), { openapi: '3.0.3', info: { title: 'Large', version: '1' }, paths });
+  const first = await call(client, 'analyze_openapi', { spec_path: file });
+  assert.ok(!first.isError, first.content[0].text);
+  assert.equal(first.structuredContent.endpointCount, 600);
+  assert.equal(first.structuredContent.nextOffset, 75);
+  assert.ok(first.content[0].text.length < 30_000);
+  const last = await call(client, 'analyze_openapi', { spec_path: file, tags: ['t1'], limit: 150, offset: 150 });
+  assert.equal(last.structuredContent.matchingCount, 200);
+  assert.equal(last.structuredContent.endpoints.length, 50);
+  assert.equal(last.structuredContent.nextOffset, null);
+
+  const generated = await call(client, 'generate_tests', { spec_path: file, output_dir: path.join(workspace, 'large') });
+  assert.ok(!generated.isError, generated.content[0].text);
+  assert.ok(generated.content[0].text.length < 30_000);
+  assert.ok(generated.structuredContent.warningCount > generated.structuredContent.warnings.length);
+  const readme = await fs.readFile(path.join(workspace, 'large', 'Large_README.md'), 'utf8');
+  assert.match(readme, /DELETE \/r599/);
+
+  const one = await call(client, 'generate_tests', { spec_path: file, output_dir: path.join(workspace, 'one'), paths: ['/r7'] });
+  assert.equal(one.structuredContent.stats.endpoints, 1);
+});

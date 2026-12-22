@@ -103,6 +103,8 @@ export const NEGATIVE_SCENARIOS = {
   missingField: { acceptable: [400, 422], label: 'missing required field' },
   wrongType: { acceptable: [400, 422], label: 'wrong field type' },
   emptyValue: { acceptable: [400, 422], label: 'empty value' },
+  outsideLimits: { acceptable: [400, 422], label: 'value outside the documented limits' },
+  missingQuery: { acceptable: [400, 422], label: 'missing required query parameter' },
   malformedJson: { acceptable: [400], label: 'malformed JSON body' },
   invalidId: { acceptable: [400, 404, 422], label: 'invalid identifier format' },
   nonExistentId: { acceptable: [404, 410], label: 'non-existent resource' },
@@ -115,7 +117,9 @@ export function negativeExpectation(endpoint, scenario) {
   const documented = documentedErrorCodes(endpoint);
   const intersection = acceptable.filter(code => documented.includes(code));
   if (intersection.length > 0) return { codes: intersection, specGap: false, scenario };
-  return { codes: acceptable, specGap: true, scenario };
+  // A documented 4XX range covers every client error.
+  const range = Object.keys(endpoint.responses || {}).some(code => /^4xx$/i.test(code));
+  return { codes: acceptable, specGap: !range, scenario };
 }
 
 /** Human label for a set of expected codes. */
