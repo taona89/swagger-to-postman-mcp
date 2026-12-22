@@ -3,11 +3,16 @@
  * Generates comprehensive technical documentation from OpenAPI specifications
  */
 import { mdCell, mdCode, oneLine, shellQuote } from '../core/escape.js';
+import { AuthContext } from '../core/auth.js';
+import { caseSection } from '../cases/documents.js';
 import { flattenSchema, schemaType, stripDynamicVariables } from '../core/schema.js';
 
 export class TechSpecGenerator {
-  constructor(apiSpec) {
+  /** @param {object[]} [rows] test data rows: adds a section with every test case */
+  constructor(apiSpec, rows = null) {
     this.apiSpec = apiSpec;
+    this.rows = rows;
+    this.auth = new AuthContext(apiSpec);
   }
 
   /**
@@ -21,10 +26,10 @@ export class TechSpecGenerator {
       this.generateEndpointsSection(),
       this.generateDataModels(),
       this.generateErrorHandling(),
-      this.generateVersioning()
+      ...(this.rows ? [caseSection(this.rows)] : []),
     ];
 
-    return sections.join('\n\n---\n\n');
+    return `${sections.join('\n\n---\n\n')}\n\n---\n\n*Generated from the OpenAPI specification.*\n`;
   }
 
   /**
@@ -39,7 +44,6 @@ export class TechSpecGenerator {
 
 **Version:** ${version}
 **Date:** ${date}
-**Status:** ${this.apiSpec.info.description ? 'Active' : 'Draft'}
 
 ## Document Information
 
@@ -68,9 +72,7 @@ ${description}
 
 - **Total Endpoints:** ${endpointCount}
 - **HTTP Methods:** ${methods.join(', ')}
-- **Authentication:** ${this.apiSpec.authSchemes.length > 0 ? 'Required' : 'Not Required'}
-- **Rate Limiting:** Not Specified
-- **API Style:** RESTful
+- **Authentication:** ${this.authenticationSummary()}
 
 ### Supported Operations
 
@@ -94,6 +96,19 @@ ${this.generateOperationsSummary()}`;
       .join('\n');
   }
 
+  /** What the spec says about credentials, without claiming more than it says. */
+  authenticationSummary() {
+    if (this.apiSpec.authSchemes.length > 0) {
+      return this.apiSpec.endpoints.some(e => e.requiresAuth === true) ? 'Required for some or all operations' : 'Available; the specification does not say where it is required';
+    }
+    const guarded = this.apiSpec.endpoints.filter(e => this.auth.requiresAuth(e)).map(e => mdCode(e.key));
+    if (!this.auth.authEndpoint && guarded.length === 0) return 'The specification describes no authentication';
+    return `The specification declares no security scheme, but ${[
+      this.auth.authEndpoint && `${mdCode(this.auth.authEndpoint.key)} issues credentials`,
+      guarded.length > 0 && `these operations document a 401 or 403 response: ${guarded.join(', ')}`,
+    ].filter(Boolean).join(' and ')}`;
+  }
+
   /**
    * Generate authentication section
    */
@@ -101,7 +116,7 @@ ${this.generateOperationsSummary()}`;
     if (this.apiSpec.authSchemes.length === 0) {
       return `## Authentication
 
-This API does not require authentication.`;
+${this.authenticationSummary()}.`;
     }
 
     return `## Authentication
@@ -371,42 +386,6 @@ Error responses documented in the specification:
 ${rows.length > 0 ? `| Operation | Status | Description |
 |-----------|--------|-------------|
 ${rows.join('\n')}` : '_The specification documents no 4xx/5xx responses._'}`;
-  }
-
-  /**
-   * Generate versioning section
-   */
-  generateVersioning() {
-    return `## API Versioning
-
-**Current Version:** ${oneLine(this.apiSpec.info.version || '1.0.0')}
-
-### Version History
-
-| Version | Date | Changes |
-|---------|------|---------|
-| ${mdCell(this.apiSpec.info.version || '1.0.0')} | ${new Date().toISOString().split('T')[0]} | Initial specification |
-
-### Versioning Strategy
-
-- API version is included in the base URL or headers
-- Breaking changes result in new major versions
-- Backward-compatible changes increment minor versions
-- Bug fixes increment patch versions
-
----
-
-## Support and Contact
-
-For technical support or questions about this API:
-
-- **Documentation:** See OpenAPI specification file
-- **Issues:** Contact API team
-- **Updates:** Monitor API changelog
-
----
-
-*This technical specification was automatically generated from the OpenAPI specification.*`;
   }
 
   /**

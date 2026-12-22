@@ -1,5 +1,20 @@
 # Changelog
 
+## 3.1.0
+
+### Added
+- The technical specification lists every test case, with the case ids of the Excel workbook.
+- `sync` also updates the test plan, technical specification and BDD file.
+
+### Changed
+- BDD scenarios are written from the test data, one per case with the same id. They used to be written
+  separately and covered fewer cases.
+
+### Fixed
+- The technical specification said an API without a declared security scheme needs no authentication, even
+  when it has a sign-in operation or documents 401/403 responses.
+- Text about versioning, support and rate limiting that did not come from the API spec is gone.
+
 ## 3.0.1
 
 ### Fixed

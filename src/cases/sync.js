@@ -10,6 +10,8 @@ import { collectionRequests, readConfigs, readContract } from './collection.js';
 import { checkTestData, placeholders } from './check.js';
 import { START } from './runtime.js';
 import { encodeCell } from './cells.js';
+import { replaceCaseSection, singleFeature } from './documents.js';
+import { planOf, renderPlan, planNotes } from './report.js';
 
 const SECRET = /pass(word)?|secret|token|api_?key|credential|auth/i;
 const isBlank = v => v === undefined || v === null || v === '';
@@ -173,5 +175,28 @@ export async function syncTestData({ dataFile, collection, apiSpec = null, envir
   if (source === '.csv' ? changed : !!(await fs.lstat(files.csv).catch(() => null))) await write(files.csv, toCsv(data.rows));
 
   const check = checkTestData({ rows: data.rows, origins: data.origins, collection, apiSpec, environment });
+
+  // Documents that were generated next to the data list the same cases
+  const documents = dataFile.replace(/_test_data\.\w+$/i, '');
+  if (documents !== dataFile) {
+    const exists = async file => !!(await fs.lstat(file).catch(() => null));
+    const info = workbookInfo(collection);
+    const spec = `${documents}_TechSpec.md`;
+    if (await exists(spec)) {
+      const current = await fs.readFile(spec, 'utf8');
+      const updated = replaceCaseSection(current, data.rows);
+      if (updated !== null && updated !== current) await write(spec, updated);
+    }
+    const rendered = [
+      [`${documents}_BDD.feature`, () => singleFeature(info.title, data.rows, info.groups)],
+      [`${documents}_TestPlan.html`, current => renderPlan(planOf(collection, data.rows), { check, judged: !!apiSpec, notes: planNotes(current) })],
+    ];
+    for (const [file, render] of rendered) {
+      if (!(await exists(file))) continue;
+      const current = await fs.readFile(file, 'utf8');
+      const text = render(current);
+      if (text !== current) await write(file, text);
+    }
+  }
   return { rows: data.rows.length, added, notes, written, runWith: path.basename(files.json), check };
 }

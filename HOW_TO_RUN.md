@@ -100,6 +100,12 @@ variables you can override from the environment:
 | `responseTimeThresholdMs` | `5000` | Performance assertion threshold |
 | `allowMutationOfExistingData` | `false` | Let requests modify records the run did not create (incl. collection-level deletes) |
 
+## After changing the test data
+
+Run `sync` with `--spec`. It updates the JSON file, and the test plan, technical specification and BDD file if they
+are in the same folder, so that they list the same cases as the workbook. Edits made by hand in those documents'
+test case sections are replaced; the rest of the specification is kept.
+
 ## Reading the report
 
 - **Server errors:** the API itself failed. Every check of the case counts as failed.

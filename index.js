@@ -443,7 +443,7 @@ server.registerTool('generate_bdd', {
     single_file: z.boolean().optional().describe('One combined .feature file (default: true) or one per resource'),
     overwrite: z.boolean().optional().describe('Overwrite existing output files (default: false)'),
   },
-  outputSchema: { api: z.string(), outputDir: z.string(), files: z.array(z.string()), endpoints: z.number() },
+  outputSchema: { api: z.string(), outputDir: z.string(), files: z.array(z.string()), endpoints: z.number(), scenarios: z.number() },
   annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
 }, async ({ spec_path, output_dir, single_file, overwrite, ...filters }) => {
   try {

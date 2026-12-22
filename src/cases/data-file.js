@@ -133,7 +133,7 @@ function guideRows(info) {
     [{ v: `${info.title} - test data`, s: STYLE.title }],
     [],
     line('Edit here', 'Each row is one test case. Each sheet holds one part of the API.'),
-    line('Before running', 'Run sync_test_data (or "swagger-to-postman sync"). It updates the JSON file that Postman and Newman read, and checks this data.'),
+    line('Before running', 'Run sync_test_data (or "swagger-to-postman sync"). It updates the JSON file that Postman and Newman read, the test plan, the test cases in the tech spec and the BDD file, and checks this data.'),
     [],
     [{ v: 'Column', s: STYLE.header }, { v: 'Meaning', s: STYLE.header }],
     line('run', 'Y runs the case, N leaves it out.'),

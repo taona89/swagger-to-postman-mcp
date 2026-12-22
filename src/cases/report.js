@@ -247,8 +247,18 @@ function grouped(cases) {
   return groups;
 }
 
+const NOTES_BEGIN = '<!-- notes: begin -->';
+const NOTES_END = '<!-- notes: end -->';
+
+/** The spec gaps and review notes of an existing plan, so that an update can keep them. */
+export function planNotes(html) {
+  const from = html.indexOf(NOTES_BEGIN);
+  const to = html.indexOf(NOTES_END, from);
+  return from === -1 || to === -1 ? '' : html.slice(from + NOTES_BEGIN.length, to);
+}
+
 /** Report written with a generated suite. */
-export function renderPlan(plan, { check, specGaps = [], warnings = [] } = {}) {
+export function renderPlan(plan, { check, specGaps = [], warnings = [], judged = true, notes = null } = {}) {
   const cases = plan.rows.map(row => ({ ...pick(row), fault: faultText(row) }));
   const s = check.summary;
   const groups = [...grouped(cases)].map(([operation, list]) => `<details><summary><h3><code>${esc(operation)}</code></h3><span class="end soft">${plural(list.length, 'case')}</span></summary><div class="inner">${
@@ -258,12 +268,12 @@ export function renderPlan(plan, { check, specGaps = [], warnings = [] } = {}) {
 <h1>${esc(plan.title)}: test plan</h1><p class="soft">What the suite will check. Run it, then create the results report.</p>
 <div class="sum">${tile(cases.length, 'test cases')}${tile(s.positive, 'positive')}${tile(s.negative, 'negative')}${tile([...plan.contracts.values()].flat().length, 'documented responses')}</div>
 <h2>Test data</h2>
-<p>${plural(s.provenValid, 'positive case')} checked as valid against the spec, and ${plural(s.provenFaulty, 'negative case')} confirmed to contain a fault.${s.notJudged ? ` ${plural(s.notJudged, 'case')} could not be judged from the spec.` : ''}</p>
+<p>${!judged ? 'The data was not checked against the spec in this update. Give the spec to sync to check it.' : `${plural(s.provenValid, 'positive case')} checked as valid against the spec, and ${plural(s.provenFaulty, 'negative case')} confirmed to contain a fault.${s.notJudged ? ` ${plural(s.notJudged, 'case')} could not be judged from the spec.` : ''}`}</p>
 ${check.errors.length ? `<div class="fail"><b>${plural(check.errors.length, 'problem')} in the data</b>${list(check.errors.map(e => `${esc(e.case_id)} <code>${esc(e.column)}</code>: ${esc(e.problem)}`))}</div>` : ''}
 ${contractSection(plan.contracts, [], false)}
 <h2>Test cases</h2>${groups}
-${specGaps.length ? `<h2>Gaps in the spec</h2><p>The spec documents no status code for these, so the usual ones are expected.</p>${list(specGaps.map(g => `<code>${esc(g.operation)}</code>: ${esc(g.scenario)} (${esc(g.assertedCodes.join('/'))})`))}` : ''}
-${warnings.length ? `<h2>Review before running</h2>${list(warnings.map(esc))}` : ''}`);
+${NOTES_BEGIN}${notes ?? `${specGaps.length ? `<h2>Gaps in the spec</h2><p>The spec documents no status code for these, so the usual ones are expected.</p>${list(specGaps.map(g => `<code>${esc(g.operation)}</code>: ${esc(g.scenario)} (${esc(g.assertedCodes.join('/'))})`))}` : ''}
+${warnings.length ? `<h2>Review before running</h2>${list(warnings.map(esc))}` : ''}`}${NOTES_END}`);
 }
 
 /** Results report. */

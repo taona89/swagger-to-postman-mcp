@@ -33,7 +33,43 @@ enforced, limits ignored, ...).
 | `*_test_data.json` | The same rows for Postman and Newman. `--data-file csv` also writes CSV. |
 | `*_environment.json` | `baseUrl`, credentials (marked `secret`) and fixed path values. |
 | `*_TestPlan.html` | Every case and every contract field that will be checked, before you run anything. |
-| `*_TechSpec.md`, `*_README.md`, `*_BDD.feature` (optional) | Documentation, run instructions, Gherkin scenarios. |
+| `*_TechSpec.md` | Technical specification, with every test case and its case id. |
+| `*_BDD.feature` (optional) | One Gherkin scenario per test case, with the same case id. |
+| `*_README.md` | Run instructions. |
+
+### The Excel file is the source of the test cases
+
+```
+API spec ──generate──> Excel workbook ──sync──> JSON file for the runner
+   │                   (edit cases here)   ├──> Test plan
+   │                                       ├──> Test Cases section of the tech spec
+   │                                       └──> BDD scenarios
+   └──generate──> the rest of the tech spec (endpoints, data models, errors)
+```
+
+1. **Generate** writes the first set of cases from the API spec into the workbook, and every document from those rows.
+2. **From then on the workbook decides.** Add, change or switch off a case there, then run `sync`.
+3. **Sync** rewrites the JSON file, test plan, test cases in the technical specification, and BDD file from the rows.
+
+One row becomes one case everywhere, with the same case id:
+
+| Excel column | Tech spec | BDD scenario | Test plan |
+|---|---|---|---|
+| `case_id` | Case | Tag and scenario name | Case |
+| `operation` | Heading of the table | Scenario name and `When` step | Group |
+| `type`, `scenario` | Type, Scenario | Tag, scenario name | Type, Scenario |
+| `fault` and its cell | Data under test | Row in the `When` table | Data under test |
+| `expected_status` | Expected status | `Then` step | Expected |
+| `check_contract` | Contract | `And` step | - |
+| `expect_field`, `expect_value`, `expect_text` | Other checks | `And` steps | - |
+| `run` = N | "(does not run)" | `@not-run` tag | - |
+
+- Sync updates only documents in the same folder as the workbook that kept their generated names. It never creates them.
+- Edit cases in the workbook, not in the documents: sync replaces the test cases there. It keeps the rest of the
+  technical specification, which describes the API and changes only when you generate again.
+- When the API spec changes, generate again with overwrite. Rows people edited stay, and new cases are added.
+- A test in this repo compares every document with the workbook, case by case, before and after an edit.
+- With `--layout split` there is no workbook, and the technical specification has no test cases.
 
 ### Test data
 
@@ -256,10 +292,11 @@ src/cases/                   the single, data-driven collection
   collection.js              builds the collection
   data-file.js               Excel, JSON and CSV files; merging
   check.js, sync.js          data checks and new variables
+  documents.js               test cases in the specification and as Gherkin
   contracts.js, report.js    contract comparison and HTML reports
 src/core/xlsx.js             small Excel reader and writer
 src/parsers/openapi-parser.js  @apidevtools/swagger-parser + Swagger 2.0 normalization
-src/generators/              positive, negative, data file, BDD, tech spec, HTML, README
+src/generators/              positive, negative, data file, tech spec, HTML, README
 src/validators/              variable, coverage and script checkers
 test/                        unit, CLI, MCP-protocol and Newman integration tests
 test/allure-reporter.js      writes Allure results from node:test
@@ -303,7 +340,7 @@ repository and `allowMutationOfExistingData=true`.
 - Postman cannot change files on disk: run sync after adding a variable or editing the workbook.
 - Sync rewrites the workbook when it adds columns. Values and extra sheets are kept; your own colours,
   formulas and charts are not (a `_backup.xlsx` copy is made first).
-- BDD output is specification-level Gherkin; no step definitions are generated.
+- BDD output has no step definitions.
 - If a broken API wrongly accepts an invalid POST from the negative suite, the
   record it creates is not cleaned up (the test still fails).
 - Resources created by the suites are only deleted when the spec has a DELETE for
