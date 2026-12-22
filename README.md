@@ -185,6 +185,7 @@ src/parsers/openapi-parser.js  @apidevtools/swagger-parser + Swagger 2.0 normali
 src/generators/              positive, negative, data file, BDD, tech spec, HTML, README
 src/validators/              variable, coverage and script checkers
 test/                        unit, CLI, MCP-protocol and Newman integration tests
+test/allure-reporter.js      writes Allure results from node:test
 test/fixtures/restful-booker-mock.js  spec-compliant mock with switchable defects
 ```
 
@@ -193,9 +194,15 @@ test/fixtures/restful-booker-mock.js  spec-compliant mock with switchable defect
 ```bash
 npm test        # node:test: unit, CLI, MCP protocol and Newman end-to-end tests
 npm run lint    # ESLint
+npm run test:allure  # the same tests, also writing Allure results to allure-results/
 ```
 
-CI runs lint and tests on Ubuntu, Windows and macOS with Node 22 and 24.
+CI runs lint and tests on Ubuntu, Windows and macOS with Node 22 and 24, on every
+push and pull request that changes more than documents. After a run on the default
+branch, it publishes Allure results to the `ci-results` branch.
+
+`test/allure-reporter.js` is a small reporter that writes those results from
+`node:test`, with no extra dependency.
 
 ## Known limitations
 

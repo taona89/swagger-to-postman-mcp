@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Updated `cross-spawn` to 7.1.2, which fixes a critical command injection flaw on Windows.
+- CI publishes Allure results to the `ci-results` branch (`npm run test:allure`).
+
 ## 2.0.0
 
 Breaking changes are marked **(breaking)**.
