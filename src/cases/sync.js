@@ -166,8 +166,7 @@ export async function syncTestData({ dataFile, collection, apiSpec = null, envir
   const hasWorkbook = source === '.xlsx' || !!(await fs.lstat(files.xlsx).catch(() => null));
   const changed = added.length > 0 || moved;
   if (source === '.xlsx' ? changed : hasWorkbook) {
-    await fs.copyFile(files.xlsx, files.backup);
-    written.push(path.basename(files.backup));
+    await write(files.backup, await fs.readFile(files.xlsx));
     await write(files.xlsx, toWorkbook(data.rows, workbookInfo(collection, { columns: custom, otherSheets: data.otherSheets })));
   }
   if (source !== '.json' || changed) await write(files.json, toJson(data.rows));

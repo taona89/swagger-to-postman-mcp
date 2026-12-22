@@ -95,6 +95,8 @@ export function analyseRun(results, rows) {
       const details = (body.json && entry.schema && contractViolations(entry.schema, body.value)) || [];
       const found = details.length > 0 ? details
         : [{ field: '(whole body)', location: '(whole body)', expected: body.json ? 'the documented schema' : 'JSON', actual: body.json ? failed[0].error.message : 'not JSON' }];
+      // A value that exposes the database is reported as a leak, not repeated here
+      if (databaseLeakIn(textOf(execution.response))) for (const v of found) v.actual = '(hidden: it exposes database details)';
       for (const v of found) entry.broken.set(v.field, (entry.broken.get(v.field) || 0) + 1);
       violations.push(...found.map(v => ({ case_id: caseId, operation, status: code, ...v })));
     }
@@ -108,7 +110,7 @@ export function analyseRun(results, rows) {
     const execution = byIteration.get(i);
     if (!execution) {
       return { ...base, result: 'skipped', problem: skipped.get(String(row.case_id)) 
-        || (String(row.operation).includes('{') ? 'no record created by this run was available at that point' : 'the request was not sent; see the runner log') };
+        || (String(row.operation).includes('{') ? 'not sent: its record was missing or not safe to change; the runner log gives the reason' : 'not sent; the runner log gives the reason') };
     }
     const status = (execution.assertions || []).find(a => a.assertion.startsWith('[STATUS]'));
     if (status && !status.assertion.startsWith(`[STATUS] ${row.case_id}: `)) {

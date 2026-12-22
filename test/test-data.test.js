@@ -194,6 +194,28 @@ test('sync turns new variables into columns and moves test values with them', as
   assert.deepEqual(await json('json'), rows);
 });
 
+test('sync never writes its backup through a symbolic link', async t => {
+  const { at, json } = await suite();
+  const victim = path.join(await tempDir(), 'victim.txt');
+  await fs.writeFile(victim, 'original');
+  try { await fs.symlink(victim, at.xlsx.replace('.xlsx', '_backup.xlsx'), 'file'); } catch { t.skip('file symlinks not permitted on this machine'); return; }
+  const collection = await json('collection');
+  requestItems(collection).find(i => i.name === 'POST /orders').request.header.push({ key: 'X', value: '{{tenant}}' });
+  collection.variable.push({ key: 'tenant', value: 'acme' });
+  await assert.rejects(syncTestData({ dataFile: at.xlsx, collection }), /symbolic link/);
+  assert.equal(await fs.readFile(victim, 'utf8'), 'original');
+});
+
+test('a damaged workbook cannot exhaust memory', () => {
+  const book = (row, cell) => zipSync(Object.fromEntries(Object.entries({
+    'xl/workbook.xml': '<workbook><sheets><sheet name="S" r:id="a"/></sheets></workbook>',
+    'xl/_rels/workbook.xml.rels': '<R><Relationship Id="a" Target="s.xml"/></R>',
+    'xl/s.xml': `<w><sheetData><row r="${row}"><c r="${cell}"><v>1</v></c></row></sheetData></w>`,
+  }).map(([k, v]) => [k, strToU8(v)])));
+  assert.throws(() => readXlsx(book(3e9, 'A1')), /row number is out of range/);
+  assert.throws(() => readXlsx(book(1, 'ZZZZZZ1')), /column is out of range/);
+});
+
 test('contracts are listed and compared field by field', () => {
   const schema = {
     type: 'object', required: ['id', 'items'], definitions: { s0: { type: 'object', required: ['sku'], properties: { sku: { type: 'string', maxLength: 3 }, parent: { $ref: '#/definitions/s0' } } } },

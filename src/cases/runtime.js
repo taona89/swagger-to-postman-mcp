@@ -258,6 +258,11 @@ export function freshId(kind) {
   return `stp_test_${Date.now()}_${random}`;
 }
 
+/** Ids the generator uses because no real record can have them. */
+export function isImpossibleId(value) {
+  return /^(2147483647|not-a-number|not-a-uuid|!invalid!|ffffffff-ffff-4fff-bfff-ffffffffffff|does-not-exist-.*)$/.test(String(value));
+}
+
 /** Why this request must not be sent, or null. */
 export function blockedBecause(config, cells, state, type) {
   const overridden = config.path.filter(p => decodeCell(cells[`path.${p.name}`], 'string').state === 'value');
@@ -272,7 +277,8 @@ export function blockedBecause(config, cells, state, type) {
   if (!isMutation(config)) return null;
 
   if (config.path.length === 0) return `changes a whole collection; ${optIn}`;
-  if (overridden.length > 0 && type !== 'negative') return `changes a record chosen in the test data; ${optIn}`;
+  const chosen = overridden.filter(p => type !== 'negative' || !isImpossibleId(decodeCell(cells[`path.${p.name}`], 'string').value));
+  if (chosen.length > 0) return `changes a record chosen in the test data; ${optIn}`;
   const foreign = chained.filter(p => !state.created.some(entry =>
     entry.variable === p.variable && String(entry.id) === String(pm.variables.get(p.variable))));
   if (foreign.length > 0) return `changes a record this run did not create (${foreign.map(p => p.name).join(', ')}); ${optIn}`;
@@ -341,6 +347,7 @@ export function prepareRequest() {
     }
   }
   if (row.operation) pm.execution.setNextRequest(null);
+  if (state.newId !== undefined) { delete state.newId; saveState(state); }
   const own = config.creates && config.path.find(p => p.variable === config.creates.variable);
   if (own && config.creates.clientId && !state.cleaning && decodeCell(cells[`path.${own.name}`], 'string').state === 'default') {
     config.newId = freshId(config.creates.clientId);
@@ -529,7 +536,7 @@ const lines = (functions, main) => [...functions.map(f => f.toString()).join('\n
 export function runtimeScripts() {
   const intro = '// Shared by every request. The test data row decides which request runs, what it sends and what it expects.';
   return {
-    prerequest: [intro, ...lines([...PURE, ...STATE, prepareStart, freshId, blockedBecause, applyRow, prepareRequest],
+    prerequest: [intro, ...lines([...PURE, ...STATE, prepareStart, freshId, isImpossibleId, blockedBecause, applyRow, prepareRequest],
       `if (pm.info.requestName === "${START}") prepareStart(); else prepareRequest();`)],
     test: [intro, ...lines([decodeCell, toText, statusMatches, pickId, ...STATE, serverErrorIn, databaseLeakIn, noteServerError, check, responseJson, reportNotes, verifyStart, rebind, verifyRequest],
       `if (pm.info.requestName === "${START}") verifyStart(); else verifyRequest();`)],

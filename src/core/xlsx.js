@@ -9,6 +9,8 @@ import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { SaxesParser } from 'saxes';
 
 const MAX_UNZIPPED_BYTES = 300 * 1024 * 1024;
+const MAX_ROWS = 1_048_576; // Excel's own limits
+const MAX_COLUMNS = 16_384;
 const NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 
@@ -220,8 +222,15 @@ export function readXlsx(buffer) {
     let phonetic = false;
     parse(text, {
       open(n, a) {
-        if (n === 'row') { rowIndex = a.r ? Number(a.r) - 1 : rowIndex + 1; rows[rowIndex] = []; cell = null; }
-        else if (n === 'c') cell = { column: a.r ? columnIndex(a.r) : rows[rowIndex].length, type: a.t || 'n', style: Number(a.s || 0), value: '' };
+        if (n === 'row') {
+          rowIndex = a.r ? Number(a.r) - 1 : rowIndex + 1;
+          if (!(rowIndex >= 0 && rowIndex < MAX_ROWS)) throw new Error('Damaged workbook: a row number is out of range');
+          rows[rowIndex] = [];
+          cell = null;
+        } else if (n === 'c') {
+          cell = { column: a.r ? columnIndex(a.r) : rows[rowIndex].length, type: a.t || 'n', style: Number(a.s || 0), value: '' };
+          if (!(cell.column >= 0 && cell.column < MAX_COLUMNS)) throw new Error('Damaged workbook: a column is out of range');
+        }
         else if (n === 'rPh') phonetic = true;
         else if ((n === 'v' || n === 't') && cell) capture = !phonetic;
       },

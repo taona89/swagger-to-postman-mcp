@@ -110,7 +110,8 @@ Both have their own section in the report, and both also apply to the split layo
   resource in its path was created by the same run**, and the id actually used is
   the captured one (an environment value of the same name does not count).
   Collection-level updates/deletes (`DELETE /todos`) and paths whose values come
-  from the environment never qualify. Guarded requests are skipped with a
+  from the environment never qualify. An id typed into the test data does not qualify
+  either, unless it is one of the generator's impossible ids in a negative case. Guarded requests are skipped with a
   `[SKIPPED]` log line and listed as warnings at generation time. Set the
   collection variable `allowMutationOfExistingData=true` to opt out.
 - The guard uses `pm.execution.skipRequest()` (Newman 6.1+, current Postman app).
@@ -125,9 +126,7 @@ Both have their own section in the report, and both also apply to the split layo
 
 ## Install
 
-Requires Node.js 22 or newer. As an MCP server there is nothing to install: your
-client runs the package with `npx`, as shown below. For the CLI, or to work on the
-code, clone the repo:
+Requires Node.js 22 or newer. The package is **not on npm yet**, so clone the repo:
 
 ```bash
 git clone https://github.com/taona89/swagger-to-postman-mcp.git
@@ -140,7 +139,7 @@ npm ci
 Claude Code:
 
 ```bash
-claude mcp add swagger-to-postman -- npx -y swagger-to-postman-mcp
+claude mcp add swagger-to-postman -- node /absolute/path/to/swagger-to-postman-mcp/index.js
 ```
 
 Claude Desktop (`claude_desktop_config.json`):
@@ -149,15 +148,17 @@ Claude Desktop (`claude_desktop_config.json`):
 {
   "mcpServers": {
     "swagger-to-postman": {
-      "command": "npx",
-      "args": ["-y", "swagger-to-postman-mcp"],
+      "command": "node",
+      "args": ["/absolute/path/to/swagger-to-postman-mcp/index.js"],
       "env": { "SWAGGER_MCP_ALLOWED_DIRS": "/absolute/path/to/your/specs" }
     }
   }
 }
 ```
 
-Try it without a client: `npx @modelcontextprotocol/inspector npx -y swagger-to-postman-mcp`
+Try it without a client: `npx @modelcontextprotocol/inspector node index.js`
+
+Once the package is on npm, `npx -y swagger-to-postman-mcp` replaces `node .../index.js`.
 
 ### Tools
 
@@ -197,7 +198,8 @@ inside the specs it reads. The server therefore:
   root (the client's workspace when it provides roots).
 - never writes from read-only tools (partial `.txt` specs are wrapped in memory);
 - refuses to overwrite existing files unless `overwrite: true`, and never writes
-  through a symbolic link;
+  through a symbolic link. `sync_test_data` is the exception: its purpose is to update
+  the test data in place, after making a backup of the workbook;
 - never fetches `http(s)` `$ref`s and follows file `$ref`s only inside the spec's
   folder (also after resolving symlinks);
 - embeds spec text in generated scripts only as JSON literals (never in comments),
@@ -211,12 +213,8 @@ appear in the conversation.
 
 ## Use as a CLI
 
-```bash
-npx -p swagger-to-postman-mcp swagger-to-postman ./api.yaml ./out --row-count 3
-npx -p swagger-to-postman-mcp swagger-to-postman --help
-```
-
-From a clone, use `node generate.js` instead of `swagger-to-postman`:
+From the cloned folder. Once the package is on npm, `npx -p swagger-to-postman-mcp swagger-to-postman`
+replaces `node generate.js`.
 
 ```bash
 node generate.js swagger/restful_booker.json ./generated
@@ -296,7 +294,9 @@ each started locally:
 | Gitea 1.22.6 | 404 | 1,819 | 1,391 | 924 | 14 |
 
 Every check on every server error failed, as it should. Failed cases are differences between a spec and its server;
-many need better test data than a spec can give, which is what the workbook is for.
+many need better test data than a spec can give, which is what the workbook is for. Two runs were prepared by hand:
+Qdrant got a simpler "create collection" body, because it crashed on the generated one, and Gitea got a demo
+repository and `allowMutationOfExistingData=true`.
 
 ## Known limitations
 

@@ -35,7 +35,7 @@ ${files.csv ? `| \`${files.csv}\` | The same data as CSV |\n` : ''}| \`${files.e
 3. Create the results report, with the contract checks field by field:
 
    \`\`\`bash
-   npx -p swagger-to-postman-mcp swagger-to-postman report results.json "${files.json}"
+   node /path/to/swagger-to-postman-mcp/generate.js report results.json "${files.json}"
    \`\`\`
 
 \`results.json\` holds full requests and responses, including credentials. Do not share it; share the report.
@@ -45,7 +45,7 @@ ${files.csv ? `| \`${files.csv}\` | The same data as CSV |\n` : ''}| \`${files.e
 Edit the workbook, or turn a value in the collection into a \`{{variable}}\` and export it. Then:
 
 \`\`\`bash
-npx -p swagger-to-postman-mcp swagger-to-postman sync "${files.collection}" "${files.xlsx}" --env "${files.environment}"
+node /path/to/swagger-to-postman-mcp/generate.js sync "${files.collection}" "${files.xlsx}" --env "${files.environment}"
 \`\`\`
 
 This adds a column for each new variable, updates the JSON file and checks the data. A variable that

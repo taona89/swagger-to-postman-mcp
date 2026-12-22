@@ -212,7 +212,7 @@ async function main(argv) {
     const at = name => path.join(result.outputDir, name);
     console.log('\nRun:');
     console.log(`  npx newman run "${at(result.names.collection)}" -e "${at(result.names.environment)}" -d "${at(result.names.json)}" -r cli,json --reporter-json-export results.json`);
-    console.log(`  npx -p swagger-to-postman-mcp swagger-to-postman report results.json "${at(result.names.json)}"`);
+    console.log(`  node "${process.argv[1]}" report results.json "${at(result.names.json)}"`);
   } else printSplitRun(result);
   // Non-zero when a generated script fails to compile or uses risky APIs: never run such a suite unreviewed.
   if (v.scripts.errors.length > 0 || v.scripts.warnings.length > 0) {

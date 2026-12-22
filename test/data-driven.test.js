@@ -105,9 +105,11 @@ test('never modifies data the run did not create, and reports what it skipped', 
   } finally { await mock.close(); }
 });
 
-test('a real id typed into the test data is not modified without the opt-in', async () => {
+for (const type of ['positive', 'negative']) test(`a real id typed into a ${type} case is not modified without the opt-in`, async () => {
   const suite = await booker();
-  const rows = (await suite.read('json')).map(r => (r.operation === 'DELETE /booking/{id}' && r.type === 'positive' ? { ...r, 'path.id': '1' } : r));
+  const rows = await suite.read('json');
+  const remove = rows.find(r => r.operation === 'DELETE /booking/{id}' && r.type === 'positive');
+  rows.splice(rows.indexOf(remove), 0, { ...remove, case_id: 'MY-1', type, source: undefined, 'path.id': '1' });
   await fs.writeFile(suite.at.json, toJson(rows));
   const mock = await startMock();
   try {
@@ -273,6 +275,18 @@ test('records named by the client: PUT creates, accepted POSTs, optional sign-in
       assert.ok(mock.requests.every(r => r.key === (apiKey || undefined)), 'credentials are sent only when there are any');
     } finally { await mock.close(); }
   }
+});
+
+test('reasons never repeat a response, and large responses are checked quickly', () => {
+  const text = '{"message":"Internal Server Error: SELECT pw FROM users WHERE id=7"}';
+  assert.equal(serverErrorIn(200, text), 'the response body says "Internal Server Error"');
+  assert.equal(databaseLeakIn(text), 'the response exposes a SQL query');
+  const started = Date.now();
+  for (const large of [`x${'\n'.repeat(200_000)}`, `SELECT ${' '.repeat(200_000)}`, 'SELECT a, '.repeat(20_000), 'Server=a;'.repeat(20_000), `INSERT INTO t (${'('.repeat(100_000)}`, 'postgres://'.repeat(20_000), `${' at a.b'.repeat(30_000)}(`]) {
+    serverErrorIn(200, large);
+    databaseLeakIn(large);
+  }
+  assert.ok(Date.now() - started < 3000, `${Date.now() - started} ms`);
 });
 
 test('server error and database leak detection', () => {
