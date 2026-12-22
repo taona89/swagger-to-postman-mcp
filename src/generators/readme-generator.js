@@ -20,7 +20,7 @@ ${stats.requests} requests, ${stats.cases} test cases (${stats.positiveCases} po
 | \`${files.json}\` | The same data for Postman and Newman |
 ${files.csv ? `| \`${files.csv}\` | The same data as CSV |\n` : ''}| \`${files.environment}\` | baseUrl, credentials and fixed path values |
 | \`${files.plan}\` | Test plan: every case, and the contract fields that will be checked |
-| \`${files.techSpec}\` | Technical specification |
+| \`${files.techSpec}\` | Technical specification, with the same test cases as the workbook |
 
 ## Run
 
@@ -48,7 +48,11 @@ Edit the workbook, or turn a value in the collection into a \`{{variable}}\` and
 node /path/to/swagger-to-postman-mcp/generate.js sync "${files.collection}" "${files.xlsx}" --env "${files.environment}"
 \`\`\`
 
-This adds a column for each new variable, updates the JSON file and checks the data. A variable that
+The workbook is the source of the test cases. The JSON file, the test plan, the test cases in the technical
+specification and the BDD file (if there is one) are written from its rows, with the same case ids, so edit cases
+only in the workbook.
+
+This adds a column for each new variable, updates those files and checks the data. A variable that
 replaces a generated column takes over its test values; no other cell is changed.
 
 ## How it behaves
@@ -79,7 +83,7 @@ Generated from the OpenAPI specification (${apiSpec.specVersion}).
 | \`${files.positive}\` | Positive suite: documented success codes, schema contract checks, CRUD chaining |
 | \`${files.negative}\` | Negative suite: one fault per request, status codes checked against the spec |
 | \`${files.environment}\` | Environment (baseUrl, credentials, static path values) |
-| \`${files.techSpec}\` | Technical specification |
+| \`${files.techSpec}\` | Technical specification, with the same test cases as the workbook |
 | \`${files.report}\` | HTML summary |
 ${dataFile ? `| \`${dataFile}\` | Iteration data for the positive suite |\n` : ''}
 ## How the suites behave

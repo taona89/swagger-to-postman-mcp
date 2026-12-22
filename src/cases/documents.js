@@ -40,7 +40,7 @@ export function caseSection(rows) {
     BEGIN,
     '## Test Cases',
     '',
-    `${rows.length} test cases: ${count('positive')} positive and ${count('negative')} negative${out > 0 ? `, of which ${out} do not run` : ''}. They are the rows of the test data workbook, with the same case ids.`,
+    `${rows.length} test cases: ${count('positive')} positive and ${count('negative')} negative${out > 0 ? `, of which ${out} do not run` : ''}. They come from the rows of the Excel test data, with the same case ids. Change them there and run sync; changes made here are replaced.`,
     '',
     '| Operation | Positive | Negative | Total |',
     '|-----------|----------|----------|-------|',
