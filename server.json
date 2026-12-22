@@ -1,0 +1,30 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.taona89/swagger-to-postman-mcp",
+  "title": "Swagger to Postman",
+  "description": "Turn OpenAPI and Swagger specs into runnable Postman test suites, with negative and contract tests.",
+  "repository": {
+    "url": "https://github.com/taona89/swagger-to-postman-mcp",
+    "source": "github"
+  },
+  "version": "2.0.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "swagger-to-postman-mcp",
+      "version": "2.0.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "SWAGGER_MCP_ALLOWED_DIRS",
+          "description": "Folders the server may read specs from and write suites to. Separate with ; on Windows, : elsewhere.",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "string"
+        }
+      ]
+    }
+  ]
+}

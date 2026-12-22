@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Updated `cross-spawn` to 7.1.2, which fixes a critical command injection flaw on Windows.
+- Prepared for npm and the MCP Registry: added `server.json` and `mcpName`; the README now runs the server with `npx`.
 - CI publishes Allure results to the `ci-results` branch (`npm run test:allure`).
 
 ## 2.0.0
