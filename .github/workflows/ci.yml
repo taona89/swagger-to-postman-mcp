@@ -29,3 +29,33 @@ jobs:
       - name: Audit runtime dependencies
         if: matrix.os == 'ubuntu-latest' && matrix.node == 22
         run: npm audit --omit=dev --audit-level=high
+
+  # Publishes Allure results for the default branch, for the portfolio site to read.
+  publish-results:
+    needs: test
+    if: always() && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run test:allure
+      - name: Publish the results to the ci-results branch
+        if: always() && hashFiles('allure-results/*-result.json') != ''
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/results"
+          cp -R allure-results "$RUNNER_TEMP/results/"
+          cd "$RUNNER_TEMP/results"
+          echo "Run $GITHUB_RUN_ID of $GITHUB_SHA" > RUN.txt
+          git init -q -b ci-results
+          git add -A
+          git -c user.name="github-actions[bot]" -c user.email="github-actions[bot]@users.noreply.github.com" \
+              commit -q -m "Run $GITHUB_RUN_ID"
+          git push -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" ci-results

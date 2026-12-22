@@ -1,5 +1,6 @@
 node_modules/
 generated/
+allure-results/
 *.log
 .env
 .DS_Store
