@@ -55,6 +55,8 @@ replaces a generated column takes over its test values; no other cell is changed
 
 - Update and delete requests only touch records that the same run created. Everything created is deleted at the end,
   if the API has a delete operation for it. Set \`allowMutationOfExistingData\` to \`true\` to change this.
+- A server error (a 5xx status, or one reported in the body) fails every check of its case. Database details in a
+  response fail it as a security fault.
 - Cases that cannot run (for example because nothing could be created) are reported as skipped, not as passed.
 - A single request can also be sent on its own in Postman. It then uses the valid example values. Send **Start** first to sign in.
 ${section('Spec gaps', 'The spec documents no status code for these scenarios, so the usual ones are expected:\n\n', specGaps.map(g => `${mdCode(g.operation)} - ${g.scenario} (${g.assertedCodes.join('/')})`))}${section('Review before running', '', warnings.map(oneLine))}${section('Operations', '', apiSpec.endpoints.map(e => `${mdCode(e.key)}${e.summary ? ` - ${oneLine(e.summary)}` : ''}`))}`;

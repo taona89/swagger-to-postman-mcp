@@ -7,6 +7,7 @@
  */
 import { js } from '../core/escape.js';
 import { codesLabel } from '../core/endpoints.js';
+import { serverErrorIn, databaseLeakIn } from '../core/server-error.js';
 
 const ID_WRAPPERS = ['data', 'item', 'result'];
 const LIST_WRAPPERS = ['data', 'items', 'results', 'content', 'records', 'value'];
@@ -61,6 +62,27 @@ function contractChecks(contract, label) {
     '        pm.response.to.have.jsonSchema(documented.schema);',
     '    });',
     '}',
+  ];
+}
+
+/** Every test of the script also fails when the status or the body shows a server error. */
+function failOnServerError(lines) {
+  return [
+    ...serverErrorIn.toString().split('\n'),
+    ...databaseLeakIn.toString().split('\n'),
+    'const databaseLeak = databaseLeakIn(pm.response.text());',
+    'const serverError = serverErrorIn(pm.response.code, pm.response.text());',
+    'pm.test("[SERVER] No server error in the status or the body", function () {',
+    '    if (serverError) pm.expect.fail(serverError);',
+    '});',
+    'pm.test("[SECURITY] No database details in the response", function () {',
+    '    if (serverError || databaseLeak) pm.expect.fail(serverError || databaseLeak);',
+    '});',
+    '',
+    ...lines.flatMap(line => {
+      const indent = /^(\s*)pm\.test\(.*function \(\) \{$/.exec(line)?.[1];
+      return indent === undefined ? [line] : [line, `${indent}    if (serverError) pm.expect.fail(serverError);`];
+    }),
   ];
 }
 
@@ -128,7 +150,7 @@ export class TestScriptGenerator {
 
   /** Test script for the authentication request: asserts success and stores the token. */
   static authScript(expectation, contract) {
-    return [
+    return failOnServerError([
       `// expected-status: ${codesLabel(expectation.codes)}`,
       ...expectStatus('[AUTH] Authentication request succeeds', expectation),
       ...contractChecks(contract, 'Auth response'),
@@ -155,7 +177,7 @@ export class TestScriptGenerator {
       '        console.log("Auth token stored");',
       '    }',
       '})();',
-    ];
+    ]);
   }
 
   /**
@@ -242,7 +264,7 @@ export class TestScriptGenerator {
         '}',
       );
     }
-    return lines;
+    return failOnServerError(lines);
   }
 
   /**
@@ -267,7 +289,7 @@ export class TestScriptGenerator {
       '});',
       ...contractChecks(contract, 'Error response'),
     );
-    return lines;
+    return failOnServerError(lines);
   }
 
   /**

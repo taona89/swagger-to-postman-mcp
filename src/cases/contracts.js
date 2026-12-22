@@ -92,11 +92,11 @@ function validatorFor(schema) {
   return compiled.get(schema);
 }
 
-function shown(path, value) {
+export function shown(path, value, limit = 80) {
   if (value === undefined) return '(absent)';
   if (SENSITIVE.test(path) && value !== null && typeof value !== 'object') return '(hidden)';
   const text = JSON.stringify(value, (key, inner) => (key && SENSITIVE.test(key) ? '(hidden)' : inner));
-  return text.length > 80 ? `${text.slice(0, 80)}…` : text;
+  return text.length > limit ? `${text.slice(0, limit)}…` : text;
 }
 
 const EXPECTED = {

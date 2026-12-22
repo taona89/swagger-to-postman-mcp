@@ -4,14 +4,25 @@
  */
 import { escapeHtml as esc } from '../core/escape.js';
 import { collectionRequests, readContract } from './collection.js';
-import { contractFields, contractViolations, presentFields } from './contracts.js';
+import { contractFields, contractViolations, presentFields, shown } from './contracts.js';
 import { faultText } from './data-file.js';
 import { START, statusMatches } from './runtime.js';
+import { serverErrorIn, databaseLeakIn } from '../core/server-error.js';
+
+function textOf(response) {
+  const stream = response?.stream;
+  return (Array.isArray(stream?.data) ? Buffer.from(stream.data) : Buffer.from(stream || '')).toString('utf8');
+}
 
 function bodyOf(response) {
-  const stream = response?.stream;
-  const bytes = Array.isArray(stream?.data) ? Buffer.from(stream.data) : Buffer.from(stream || '');
-  try { return { json: true, value: JSON.parse(bytes.toString('utf8')) }; } catch { return { json: false }; }
+  try { return { json: true, value: JSON.parse(textOf(response)) }; } catch { return { json: false }; }
+}
+
+/** Start of a response body for the report, without credentials. */
+function excerpt(response) {
+  const body = bodyOf(response);
+  const text = body.json ? shown('', body.value, 300) : textOf(response).replace(/<style[\s\S]*?<\/style>|<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  return text.length > 300 ? `${text.slice(0, 300)}…` : text || '(empty)';
 }
 
 /** Empty contract tally per operation and documented status. */
@@ -47,6 +58,8 @@ export function analyseRun(results, rows) {
   }
   const contracts = contractTable(collection, new Set(rows.map(r => r.operation)));
   const violations = [];
+  const serverErrors = [];
+  const leaks = [];
   const cleanup = [];
   const problems = [];
   const skipped = new Map();
@@ -70,6 +83,8 @@ export function analyseRun(results, rows) {
     if (checks.length === 0) return null;
     const failed = checks.filter(a => a.error);
     const code = execution.response?.code;
+    // Nothing useful can be said about single fields when the server failed; the case itself reports it
+    if (serverErrorIn(code, textOf(execution.response))) return false;
     const entry = contracts.get(operation)?.find(s => s.status === String(code)) || contracts.get(operation)?.find(s => s.status === `${String(code)[0]}XX`);
     if (!entry) return failed.length === 0;
     entry.responses++;
@@ -100,16 +115,22 @@ export function analyseRun(results, rows) {
       throw new Error(`Row ${i + 1} is ${row.case_id}, but the run had "${status.assertion}": use the data file of that run`);
     }
     const failures = (execution.assertions || []).filter(a => a.error && !a.assertion.startsWith('[DATA]'));
-    const scripts = run.failures?.filter(f => f.cursor?.iteration === i && f.source?.name === row.operation && f.error?.name !== 'AssertionError') || [];
+    const scripts = run.failures?.filter(f => f.cursor?.iteration === i && f.source?.name === row.operation && !f.error?.test && f.error?.name !== 'AssertionError') || [];
     const code = execution.response?.code;
     const contract = tally(row.operation, row.case_id, execution);
-    const reasons = failures.map(a => {
+    const serverError = execution.response ? serverErrorIn(code, textOf(execution.response)) : null;
+    if (serverError) serverErrors.push({ case_id: String(row.case_id), operation: row.operation, scenario: row.scenario || '', fault: base.fault, status: code, body: databaseLeakIn(textOf(execution.response)) ? '(hidden: it exposes database details)' : excerpt(execution.response) });
+    const leak = execution.response ? databaseLeakIn(textOf(execution.response)) : null;
+    if (leak) leaks.push({ case_id: String(row.case_id), operation: row.operation, scenario: row.scenario || '', fault: base.fault, status: code, problem: leak });
+    const reasons = serverError ? [serverError, ...(leak ? [leak] : [])] : code === undefined ? [] : failures.map(a => {
       if (a.assertion.startsWith('[STATUS]')) return `expected ${row.expected_status}, got ${code ?? 'no response'}`;
       if (a.assertion.startsWith('[CONTRACT]')) return 'the response breaks its contract';
+      if (a.assertion.startsWith('[SECURITY]')) return a.error.message;
       return `${a.assertion.replace(/^\[\w+\] [^:]*: /, '')}: ${a.error.message}`;
     });
-    if (!execution.response) reasons.push('no response');
-    if (scripts.length > 0) reasons.push(...scripts.map(f => f.error.message));
+    // A results file from an older collection has no server error test, but the case still counts as failed
+    if (code === undefined) reasons.push(`the API did not answer${execution.requestError?.message || scripts[0] ? ` (${execution.requestError?.message || scripts[0].error.message})` : ''}`);
+    else if (scripts.length > 0) reasons.push(...scripts.map(f => f.error.message));
     return {
       ...base, code, time: execution.response?.responseTime, contract,
       statusOk: code !== undefined && statusMatches(row.expected_status, code),
@@ -131,7 +152,7 @@ export function analyseRun(results, rows) {
       documented: statuses.length,
       exercised: statuses.filter(s => s.responses > 0).length,
     },
-    cases, contracts, violations, cleanup, problems, signInFailures,
+    serverErrors, leaks, cases, contracts, violations, cleanup, problems, signInFailures,
   };
 }
 
@@ -150,6 +171,8 @@ export function summarize(analysis) {
       notExercised: [...contracts].flatMap(([op, list]) => list.filter(s => s.responses === 0).map(s => `${op} ${s.status}`)),
       violations: violations.map(v => ({ case_id: v.case_id, operation: v.operation, status: v.status, field: v.location, expected: v.expected, actual: v.actual })),
     },
+    serverErrors: analysis.serverErrors.map(({ case_id, operation, scenario, status, body }) => ({ case_id, operation, scenario, status, body })),
+    securityFindings: analysis.leaks.map(({ case_id, operation, status, problem }) => ({ case_id, operation, status, problem })),
     failures: cases.filter(c => c.result === 'failed').map(({ case_id, operation, scenario, problem }) => ({ case_id, operation, scenario, problem })),
     skipped: cases.filter(c => c.result === 'skipped').map(({ case_id, operation, problem }) => ({ case_id, operation, problem })),
     cleanupFailures: analysis.cleanup.filter(c => !c.ok).length,
@@ -260,9 +283,11 @@ export function renderResults(analysis) {
   }).join('');
   return page(`${analysis.title} - results`, `
 <h1 class="${t.failed > 0 ? 'bad' : ''}">${esc(headline)}</h1><p class="soft">${esc(analysis.title)}${when ? `, ${when}` : ''}${analysis.duration ? `, ${(analysis.duration / 1000).toFixed(1)} s` : ''}</p>
-<div class="sum">${tile(t.passed, 'passed', t.passed ? 'good' : '')}${tile(t.failed, 'failed', t.failed ? 'bad' : '')}${tile(t.skipped, 'skipped', t.skipped ? 'warn' : '')}${t.leftOut ? tile(t.leftOut, 'left out (run = N)') : ''}${tile(`${c.matched} of ${c.responses}`, 'responses match their contract', c.matched < c.responses ? 'bad' : c.responses ? 'good' : '')}${tile(`${c.exercised} of ${c.documented}`, 'documented responses checked')}</div>
+<div class="sum">${tile(t.passed, 'passed', t.passed ? 'good' : '')}${tile(t.failed, 'failed', t.failed ? 'bad' : '')}${tile(t.skipped, 'skipped', t.skipped ? 'warn' : '')}${t.leftOut ? tile(t.leftOut, 'left out (run = N)') : ''}${analysis.serverErrors.length ? tile(analysis.serverErrors.length, analysis.serverErrors.length === 1 ? 'server error' : 'server errors', 'bad') : ''}${analysis.leaks.length ? tile(analysis.leaks.length, analysis.leaks.length === 1 ? 'database leak' : 'database leaks', 'bad') : ''}${tile(`${c.matched} of ${c.responses}`, 'responses match their contract', c.matched < c.responses ? 'bad' : c.responses ? 'good' : '')}${tile(`${c.exercised} of ${c.documented}`, 'documented responses checked')}</div>
 ${[...analysis.problems, ...analysis.signInFailures].map(p => `<div class="fail">${esc(p)}</div>`).join('')}
 ${leftovers.length ? `<div class="fail">${plural(leftovers.length, 'created record')} could not be deleted: ${esc(leftovers.map(x => x.operation).join(', '))}</div>` : ''}
+${analysis.leaks.length ? `<h2>Security</h2><p>These responses expose database details, which helps an attacker. The leaked text is not repeated here.</p>${table(['Case', 'Operation', 'Scenario', 'Data under test', 'Status', 'Problem'], analysis.leaks.slice(0, 200).map(x => `<tr><td class="id">${esc(x.case_id)}</td><td><code>${esc(x.operation)}</code></td><td>${esc(x.scenario)}</td><td><code>${esc(x.fault)}</code></td><td class="n">${esc(x.status)}</td><td class="bad">${esc(x.problem)}</td></tr>`))}` : ''}
+${analysis.serverErrors.length ? `<h2>Server errors</h2><p>The API itself failed on these requests, so every check of the case counts as failed. Their contracts could not be compared.</p>${table(['Case', 'Operation', 'Scenario', 'Data under test', 'Status', 'Response body'], analysis.serverErrors.slice(0, 200).map(x => `<tr><td class="id">${esc(x.case_id)}</td><td><code>${esc(x.operation)}</code></td><td>${esc(x.scenario)}</td><td><code>${esc(x.fault)}</code></td><td class="n bad">${esc(x.status)}</td><td><code>${esc(x.body)}</code></td></tr>`))}` : ''}
 ${failed.length ? `<h2>What failed</h2>${table(['Case', 'Operation', 'Scenario', 'Data under test', 'Problem'], failed.map(x => `<tr><td class="id">${esc(x.case_id)}</td><td><code>${esc(x.operation)}</code></td><td>${esc(x.scenario)}</td><td><code>${esc(x.fault)}</code></td><td>${esc(x.problem)}</td></tr>`))}` : ''}
 ${skipped.length ? `<h2>What did not run</h2>${table(['Case', 'Operation', 'Scenario', 'Why'], skipped.map(x => `<tr><td class="id">${esc(x.case_id)}</td><td><code>${esc(x.operation)}</code></td><td>${esc(x.scenario)}</td><td>${esc(x.problem)}</td></tr>`))}` : ''}
 ${contractSection(analysis.contracts, violations, true)}

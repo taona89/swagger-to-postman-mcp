@@ -142,6 +142,7 @@ export function checkTestData({ rows, origins = [], collection, apiSpec = null, 
     else {
       const codes = String(row.expected_status).split(/[^0-9a-z]+/i).filter(Boolean);
       const success = codes.filter(c => c.startsWith('2'));
+      if (codes.some(c => c.startsWith('5'))) add(errors, 'expected_status', `${row.expected_status}: a server error always fails a case, so it cannot be expected`);
       if (row.type === 'positive' && success.length === 0) add(warnings, 'expected_status', `a positive case expects ${row.expected_status}`);
       if (row.type === 'negative' && success.length > 0) add(warnings, 'expected_status', `a negative case accepts ${success.join('/')}`);
     }

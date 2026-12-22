@@ -474,19 +474,43 @@ export function singularize(word) {
 }
 
 /**
- * Candidate property names that hold a resource identifier, most specific first.
- * Combines what the response schema declares with common conventions.
+ * Field names that can hold the value of a path parameter, best first:
+ * {indexUid} on /indexes -> indexUid, uid; {org} on /orgs -> org, name, username...
  */
-export function idKeyCandidates(schema, resource) {
+export function nameKeys(param, resource) {
+  const plain = text => String(text).toLowerCase().replace(/[^a-z0-9]/g, '');
+  const keys = [param.name];
+  // {uidOrKey} takes either
+  if (/[a-z]Or[A-Z]/.test(param.name)) keys.push(...String(param.name).split('Or').map(part => part.charAt(0).toLowerCase() + part.slice(1)));
+  const owner = plain(singularize(resource));
+  const name = String(param.name);
+  for (const suffix of ['uid', 'uuid', 'name', 'key', 'slug', 'code', 'id']) {
+    if (plain(name) === owner + suffix || plain(name) === plain(resource) + suffix) keys.push(suffix);
+  }
+  const text = schemaType(flattenSchema(param.schema)) === 'string' && !['uuid'].includes(param.schema?.format);
+  if (text && !/id$/i.test(name)) keys.push('name', 'username', 'login', 'slug', 'key');
+  return [...new Set(keys)];
+}
+
+/**
+ * Candidate property names that hold a resource identifier, most specific first.
+ * Combines what the response schema declares with common conventions. A path
+ * parameter such as {org} or {collection_name} is filled from a name, not from
+ * the numeric id of the same record.
+ */
+export function idKeyCandidates(schema, resource, param = null) {
   const singular = singularize(resource).toLowerCase().replace(/[^a-z0-9]/g, '');
   const plural = String(resource || '').toLowerCase().replace(/[^a-z0-9]/g, '');
   const matches = name => {
     const n = name.toLowerCase().replace(/[^a-z0-9]/g, '');
     return n === 'id' || n === `${singular}id` || n === `${plural}id` || n === 'uuid' || n === `${singular}uuid`;
   };
+  const named = param ? nameKeys(param, resource) : [];
+  const declared = new Set();
   const found = [];
   const collect = s => {
     const flat = flattenSchema(s);
+    for (const name of Object.keys(flat.properties || {})) declared.add(name);
     for (const name of Object.keys(flat.properties || {})) if (matches(name)) found.push(name);
     return flat;
   };
@@ -499,5 +523,6 @@ export function idKeyCandidates(schema, resource) {
       if (schemaType(flat) === 'array') collect(flat.items);
     }
   }
-  return [...new Set([...found, 'id', `${singular}Id`, `${singular}_id`, `${singular}id`])];
+  const preferred = named.filter(name => declared.has(name));
+  return [...new Set([...preferred, ...found, 'id', `${singular}Id`, `${singular}_id`, `${singular}id`])];
 }

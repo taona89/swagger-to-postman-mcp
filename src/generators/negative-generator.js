@@ -108,7 +108,8 @@ export class NegativeTestGenerator extends SuiteBuilder {
           pathOverrides: { [paramName]: invalid }, exclude: [paramName],
         }));
       }
-      const missing = this.nonExistentIdValue(param);
+      // A PUT that creates accepts any new id, so "non-existent" is not a fault there
+      const missing = this.plan.bindingCreatedBy(endpoint)?.clientId ? null : this.nonExistentIdValue(param);
       if (missing !== null) {
         tests.push(this.negativeItem(endpoint, 'nonExistentId', `non-existent "${paramName}"`, {
           pathOverrides: { [paramName]: missing }, exclude: [paramName],

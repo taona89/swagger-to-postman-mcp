@@ -143,7 +143,7 @@ function guideRows(info) {
     line('fault', 'For negative cases, the column that holds the fault. It is shaded in the row.'),
     line('path.* query.* header.* body.*', 'What is sent. Blank means the valid default (optional query and header values are then left out).'),
     line('auth', 'valid sends the credentials from the environment, none sends no credentials.'),
-    line('expected_status', '201, or several: 400/422, or a range: 2xx.'),
+    line('expected_status', '201, or several: 400/422, or a range: 2xx. A server error (5xx, or one reported in the body) always fails the case.'),
     line('check_contract', 'Y also compares the response with the contract in the API spec (see the Contracts sheet).'),
     line('expect_field, expect_value', 'Optional. A field in the response, e.g. data.items[0].name, and its value.'),
     line('expect_text', 'Optional. Text the response must contain.'),

@@ -100,6 +100,14 @@ variables you can override from the environment:
 | `responseTimeThresholdMs` | `5000` | Performance assertion threshold |
 | `allowMutationOfExistingData` | `false` | Let requests modify records the run did not create (incl. collection-level deletes) |
 
+## Reading the report
+
+- **Server errors:** the API itself failed. Every check of the case counts as failed.
+- **Security:** a response showed database details. Treat it as a fault to fix, whatever the status.
+- **What failed:** expected against actual, with the data that was sent.
+- **What did not run:** the reason. "No value for ..." usually means an earlier create failed; fix its row first.
+- **Contract tests:** each documented field, how often it came back, and every mismatch.
+
 ## Troubleshooting
 
 - **`Access denied: ... outside the allowed directories`**: add the directory to
